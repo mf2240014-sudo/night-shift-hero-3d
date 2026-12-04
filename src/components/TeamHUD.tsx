@@ -13,13 +13,17 @@ import {
   Flame,
   Hand,
   LogOut,
+  Mic,
+  MicOff,
   Monitor,
   Moon,
+  Music,
   Pause,
   ShieldAlert,
   Sparkles,
   Trophy,
   Users,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
   Wrench,
@@ -36,6 +40,7 @@ import {
   type TeamPopupEvent,
 } from '../game/teamTypes';
 import { formatBnNumber, toBnDigits } from '../game/types';
+import type { VoiceStatus } from '../game/voiceChat';
 
 interface TeamHUDProps {
   hud: TeamHUDState;
@@ -46,7 +51,14 @@ interface TeamHUDProps {
   popups: TeamPopupEvent[];
   roomSnapshot: NetRoomSnapshot | null;
   myPlayerId: string | null;
+  micEnabled: boolean;
+  voiceStatus: VoiceStatus;
+  voiceError: string | null;
+  speakingPlayerIds: ReadonlySet<string>;
   onToggleMute: () => void;
+  onToggleLofi: () => void;
+  onToggleMic: () => void;
+  onCollectDelivery: () => void;
   onTogglePause: () => void;
   onToggleDock: () => void;
   onCameraPreset: (preset: TeamCameraPreset) => void;
@@ -205,9 +217,23 @@ function getMobileActionLabel(
       return 'টাস্ক';
     case 'cheer':
       return 'উৎসাহ';
+    case 'delivery':
+      return 'খাবার';
+    case 'radio':
+      return 'মিউজিক';
     default:
       return 'অ্যাকশন';
   }
+}
+
+function SoundWaveBars() {
+  return (
+    <span className="inline-flex h-2.5 items-end gap-[1.5px] shrink-0" aria-hidden="true">
+      <span className="voice-wave-bar block h-2.5 w-[2px] rounded-full bg-emerald-300" />
+      <span className="voice-wave-bar voice-wave-bar-2 block h-2.5 w-[2px] rounded-full bg-emerald-200" />
+      <span className="voice-wave-bar voice-wave-bar-3 block h-2.5 w-[2px] rounded-full bg-emerald-300" />
+    </span>
+  );
 }
 
 export function TeamHUD({
@@ -219,7 +245,14 @@ export function TeamHUD({
   popups,
   roomSnapshot,
   myPlayerId,
+  micEnabled,
+  voiceStatus,
+  voiceError,
+  speakingPlayerIds,
   onToggleMute,
+  onToggleLofi,
+  onToggleMic,
+  onCollectDelivery,
   onTogglePause,
   onToggleDock,
   onCameraPreset,
@@ -321,6 +354,7 @@ export function TeamHUD({
           const action = getMarkerAction(m);
           const lowEnergy = m.energy < 35;
           const isPlayerOwned = m.ownerName !== null;
+          const isSpeaking = Boolean(m.ownerPlayerId && speakingPlayerIds.has(m.ownerPlayerId));
 
           return (
             <button
@@ -333,7 +367,7 @@ export function TeamHUD({
                 transform: 'translate(-50%, -100%)',
               }}
               className={`pointer-events-auto absolute flex flex-col items-center gap-0.5 cursor-pointer transition-transform hover:scale-105 ${
-                action?.urgent ? 'z-20' : m.isSelf ? 'z-20' : 'z-10'
+                action?.urgent || isSpeaking ? 'z-20' : m.isSelf ? 'z-20' : 'z-10'
               }`}
               title={`${m.name} — ইন্টারঅ্যাক্ট করতে ক্লিক করুন`}
             >
@@ -346,17 +380,26 @@ export function TeamHUD({
               )}
 
               <div
-                className={`flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 shadow-md ${
-                  m.isSelf
-                    ? 'border-cyan-300 bg-[#07262d]/95'
-                    : isPlayerOwned
-                      ? 'border-teal-400/70 bg-[#081c2b]/92'
-                      : 'border-white/15 bg-[#090f24]/88'
+                className={`flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 shadow-md transition-shadow ${
+                  isSpeaking
+                    ? 'voice-speaking-ring border-emerald-300 bg-[#052c1f]/96'
+                    : m.isSelf
+                      ? 'border-cyan-300 bg-[#07262d]/95'
+                      : isPlayerOwned
+                        ? 'border-teal-400/70 bg-[#081c2b]/92'
+                        : 'border-white/15 bg-[#090f24]/88'
                 }`}
               >
+                {isSpeaking && <SoundWaveBars />}
                 <span
                   className={`text-[10px] font-bold leading-none whitespace-nowrap ${
-                    m.isSelf ? 'text-cyan-200' : isPlayerOwned ? 'text-teal-200' : 'text-slate-100'
+                    isSpeaking
+                      ? 'text-emerald-200'
+                      : m.isSelf
+                        ? 'text-cyan-200'
+                        : isPlayerOwned
+                          ? 'text-teal-200'
+                          : 'text-slate-100'
                   }`}
                 >
                   {m.isSelf ? `${m.name} (আপনি)` : isPlayerOwned ? m.ownerName : m.name}
@@ -406,6 +449,31 @@ export function TeamHUD({
             >
               <Coffee className="h-3.5 w-3.5" />
               {teaBusy ? 'চা কর্নার · উৎসাহ দিন!' : 'চা কর্নার · চা বানান'}
+            </button>
+          )}
+
+        {/* Floating 3:00 AM Kacchi Biryani & Singara Delivery Pickup Button */}
+        {hud.deliveryActive &&
+          !hud.deliveryCollected &&
+          hud.deliveryScreen.visible &&
+          hud.deliveryScreen.xPct > 3 &&
+          hud.deliveryScreen.xPct < 97 &&
+          hud.deliveryScreen.yPct > 8 &&
+          hud.deliveryScreen.yPct < 88 && (
+            <button
+              type="button"
+              onClick={onCollectDelivery}
+              style={{
+                left: `${hud.deliveryScreen.xPct}%`,
+                top: `${hud.deliveryScreen.yPct}%`,
+                transform: 'translate(-50%, -100%)',
+              }}
+              className="pointer-events-auto absolute z-25 flex items-center gap-1.5 rounded-xl border-2 border-amber-300 bg-[#253007]/96 px-3 py-1.5 text-[11px] font-extrabold text-amber-100 shadow-2xl transition hover:scale-105 hover:bg-amber-400 hover:text-[#1b1102] cursor-pointer whitespace-nowrap tabular-nums"
+            >
+              <UtensilsCrossed className="h-3.5 w-3.5 text-amber-300" />
+              <span>
+                🍛 বিরিয়ানি রিসিভ করুন ({toBnDigits(Math.max(1, Math.ceil(hud.deliveryTimeLeft)))}সে.)
+              </span>
             </button>
           )}
 
@@ -576,6 +644,58 @@ export function TeamHUD({
           </div>
 
           <div className="flex items-center gap-1 border-l border-white/12 pl-1.5 sm:pl-2">
+            {/* Offline Procedural Lofi Night Music Radio Toggle */}
+            <button
+              type="button"
+              onClick={onToggleLofi}
+              className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                hud.lofiPlaying
+                  ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                  : 'border-white/12 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+              }`}
+              title="রাতের লো-ফাই মিউজিক রেডিও (L)"
+              aria-label={hud.lofiPlaying ? 'লো-ফাই মিউজিক বন্ধ করুন' : 'লো-ফাই মিউজিক চালু করুন'}
+            >
+              <Music className={`h-3.5 w-3.5 ${hud.lofiPlaying ? 'text-amber-300' : 'text-slate-300'}`} />
+              <span className="hidden xl:inline">
+                {hud.lofiPlaying ? 'লো-ফাই মিউজিক: চালু' : 'লো-ফাই মিউজিক: বন্ধ'}
+              </span>
+              <span className="hidden sm:inline xl:hidden">
+                {hud.lofiPlaying ? 'লো-ফাই চালু' : 'লো-ফাই বন্ধ'}
+              </span>
+            </button>
+
+            {/* Multiplayer WebRTC Voice Chat Mic Toggle */}
+            {isMulti && (
+              <button
+                type="button"
+                onClick={onToggleMic}
+                disabled={voiceStatus === 'connecting'}
+                className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                  micEnabled
+                    ? 'border-emerald-300 bg-emerald-500/25 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.45)]'
+                    : 'border-white/15 bg-slate-800/90 text-slate-200 hover:bg-slate-700'
+                }`}
+                title="মাল্টিপ্লেয়ার ভয়েস চ্যাট মাইক চালু / মিউট"
+                aria-label={micEnabled ? 'মাইক মিউট করুন' : 'মাইক চালু করুন'}
+              >
+                {micEnabled ? (
+                  <>
+                    <Mic className="h-3.5 w-3.5 text-emerald-300" />
+                    <span className="hidden sm:inline">মাইক চালু</span>
+                    {myPlayerId && speakingPlayerIds.has(myPlayerId) && <SoundWaveBars />}
+                  </>
+                ) : (
+                  <>
+                    <MicOff className="h-3.5 w-3.5 text-slate-300" />
+                    <span className="hidden sm:inline">
+                      {voiceStatus === 'connecting' ? 'সংযোগ...' : 'মিউট'}
+                    </span>
+                  </>
+                )}
+              </button>
+            )}
+
             {isMulti && roomSnapshot && (
               <button
                 type="button"
@@ -597,8 +717,8 @@ export function TeamHUD({
               type="button"
               onClick={onOpenLeaderboard}
               className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-slate-800/90 text-amber-300 hover:bg-slate-700 cursor-pointer shrink-0"
-              title="লিডারবোর্ড"
-              aria-label="লিডারবোর্ড"
+              title="গ্লোবাল লিডারবোর্ড"
+              aria-label="গ্লোবাল লিডারবোর্ড"
             >
               <Trophy className="h-3.5 w-3.5" />
             </button>
@@ -650,12 +770,56 @@ export function TeamHUD({
         </div>
       </div>
 
-      {/* TOP ALERT BANNERS (Fine Alarm / Shift Celebration / Hot Rush / Shadowban) */}
-      <div className="pointer-events-none fixed left-1/2 top-[76px] z-30 flex w-[calc(100%-1.5rem)] max-w-xl -translate-x-1/2 flex-col items-center gap-1.5 sm:top-[78px]">
+      {/* TOP ALERT BANNERS (Boss Entry / 3 AM Biryani / Fine Alarm / Shift Celebration / Hot Rush / Shadowban) */}
+      <div className="pointer-events-none fixed left-1/2 top-[76px] z-30 flex w-[calc(100%-1.5rem)] max-w-2xl -translate-x-1/2 flex-col items-center gap-1.5 sm:top-[78px]">
+        {hud.bossAlertBanner && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-red-400 bg-[#4c0519]/96 px-3.5 py-2 text-center text-xs font-extrabold text-red-50 shadow-2xl sm:text-sm">
+            <span>🚨 {hud.bossAlertBanner}</span>
+            {(hud.bossPhase === 'warning' || hud.bossPhase === 'patrolling') && (
+              <span className="rounded-md border border-red-300/60 bg-red-600/60 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums whitespace-nowrap">
+                {hud.bossPhase === 'warning' ? 'ঢুকছেন' : 'টহল'}{' '}
+                {toBnDigits(Math.max(1, Math.ceil(hud.bossTimeLeft)))} সে.
+              </span>
+            )}
+            {(hud.bossPhase === 'warning' || hud.bossPhase === 'patrolling') &&
+              !hud.isSeatedAtOwnDesk && (
+                <button
+                  type="button"
+                  onClick={onReturnToDesk}
+                  className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-[#1a1103] hover:bg-amber-300 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  সিটে বসুন (R)
+                </button>
+              )}
+          </div>
+        )}
+
+        {hud.deliveryBanner && (
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-xl border-2 border-amber-300 bg-[#1f2908]/96 px-3.5 py-2 text-center text-xs font-extrabold text-amber-100 shadow-2xl sm:text-sm">
+            <span>🍛 {hud.deliveryBanner}</span>
+            {hud.deliveryActive && !hud.deliveryCollected && (
+              <button
+                type="button"
+                onClick={onCollectDelivery}
+                className="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-[#1a1103] hover:bg-amber-300 cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+              >
+                দরজায় যান ({toBnDigits(Math.max(1, Math.ceil(hud.deliveryTimeLeft)))}সে.)
+              </button>
+            )}
+          </div>
+        )}
+
         {hud.fineAlertBanner && (
           <div className="flex items-center gap-2 rounded-xl border-2 border-rose-400 bg-[#450a0a]/96 px-4 py-2 text-center text-xs font-bold text-rose-100 shadow-2xl sm:text-sm">
             <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
             <span>{hud.fineAlertBanner}</span>
+          </div>
+        )}
+
+        {voiceError && (
+          <div className="flex items-center gap-1.5 rounded-lg border border-amber-400/80 bg-[#2a1704]/95 px-3 py-1 text-[11px] font-bold text-amber-100 shadow-lg">
+            <MicOff className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+            <span>{voiceError}</span>
           </div>
         )}
 
@@ -718,19 +882,23 @@ export function TeamHUD({
           <ul className="mt-1.5 max-h-[190px] space-y-1 overflow-y-auto pr-0.5">
             {sortedPlayers.map((p, idx) => {
               const isMe = p.id === myPlayerId;
+              const talking = speakingPlayerIds.has(p.id);
               return (
                 <li
                   key={p.id}
                   className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
-                    isMe
-                      ? 'border-cyan-400/60 bg-cyan-500/15 text-white'
-                      : 'border-white/8 bg-slate-900/80 text-slate-200'
+                    talking
+                      ? 'border-emerald-400 bg-emerald-500/20 text-white shadow-[0_0_10px_rgba(16,185,129,0.4)]'
+                      : isMe
+                        ? 'border-cyan-400/60 bg-cyan-500/15 text-white'
+                        : 'border-white/8 bg-slate-900/80 text-slate-200'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-1">
                     <span className="w-3.5 text-[10px] font-bold text-slate-400 tabular-nums">
                       {toBnDigits(idx + 1)}.
                     </span>
+                    {talking && <SoundWaveBars />}
                     <span className="truncate font-bold">
                       {p.name}
                       {isMe ? ' (আপনি)' : ''}
@@ -1069,6 +1237,17 @@ export function TeamHUD({
                     </button>
                   )}
 
+                  {hud.deliveryActive && !hud.deliveryCollected && (
+                    <button
+                      type="button"
+                      onClick={onCollectDelivery}
+                      className="flex items-center gap-1 rounded-lg border border-amber-300 bg-emerald-500/25 px-2.5 py-1.5 text-[11px] font-extrabold text-amber-100 hover:bg-amber-400 hover:text-[#1a1103] cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+                    >
+                      <UtensilsCrossed className="h-3.5 w-3.5 text-amber-300" />
+                      বিরিয়ানি ({toBnDigits(Math.max(1, Math.ceil(hud.deliveryTimeLeft)))}সে.)
+                    </button>
+                  )}
+
                   {isMyAvatarRoaming && (
                     <button
                       type="button"
@@ -1158,8 +1337,8 @@ export function TeamHUD({
 
               {/* Desktop Concise Bengali Control Hint */}
               <div className="hidden text-center text-[10px] font-medium text-slate-400 sm:block">
-                ড্র্যাগ করে চারপাশ দেখুন · WASD / তীর বা ফ্লোরে ক্লিক করে হাঁটুন · F টাস্ক · E /
-                Space নক বা ঠিক · T চা · R ডেস্ক · V ক্যামেরা
+                ড্র্যাগ করে চারপাশ দেখুন · WASD / তীর বা ফ্লোরে ক্লিক · F টাস্ক · E / Space নক বা
+                বিরিয়ানি · T চা · R ডেস্ক · L লো-ফাই · V ক্যামেরা
               </div>
             </div>
           )}

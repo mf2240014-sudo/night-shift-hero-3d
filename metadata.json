@@ -1,6 +1,6 @@
 {
   "name": "Night Shift Hero: USA Marketplace Hustle 3D",
   "description": "A vibrant low-poly 3D browser arcade game where you play a Bangladeshi night-shift lead generation specialist hustling USA apartment listings from a neon-lit Dhaka office.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

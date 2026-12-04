@@ -151,11 +151,13 @@ export interface LeaderboardEntry {
   name: string;
   score: number;
   leads: number;
+  salaryTk?: number;
   bestStreak: number;
   shiftTime: string;
   shiftCompleted: boolean;
   dateLabel: string;
   isPlayer?: boolean;
+  pendingSync?: boolean;
 }
 
 export const BENGALI_LINES = {

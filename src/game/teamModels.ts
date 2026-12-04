@@ -17,6 +17,36 @@ export interface TeaCornerRig {
   signPos: THREE.Vector3;
 }
 
+export interface LofiRadioRig {
+  root: THREE.Group;
+  hitMesh: THREE.Mesh;
+  eqBars: THREE.Mesh[];
+  woofers: THREE.Mesh[];
+  dialMat: THREE.MeshBasicMaterial;
+  ledMat: THREE.MeshBasicMaterial;
+}
+
+export interface CeoBossRig {
+  root: THREE.Group;
+  headGroup: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  alertRingMat: THREE.MeshBasicMaterial;
+}
+
+export interface DeliveryGuyRig {
+  root: THREE.Group;
+  headGroup: THREE.Group;
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  foodTray: THREE.Group;
+  steamMeshes: THREE.Mesh[];
+  pickupRingMat: THREE.MeshBasicMaterial;
+  hitMesh: THREE.Mesh;
+}
+
 export interface TeamOfficeRoomRefs {
   group: THREE.Group;
   floorMesh: THREE.Mesh;
@@ -32,6 +62,10 @@ export interface TeamOfficeRoomRefs {
   starMat: THREE.MeshBasicMaterial;
   warmWinMat: THREE.MeshStandardMaterial;
   coolWinMat: THREE.MeshStandardMaterial;
+  doorPivot: THREE.Group;
+  doorStripMat: THREE.MeshBasicMaterial;
+  doorHitMesh: THREE.Mesh;
+  lofiRadio: LofiRadioRig;
   extraTextures: THREE.CanvasTexture[];
 }
 
@@ -440,10 +474,190 @@ export function buildTeamOfficeRoom(
   leftBase.position.set(-9.6, 0.15, -0.8);
   group.add(leftBase);
   for (let z = -7.6; z <= 5.8; z += 1.45) {
+    // Leave clean opening around the office entrance door (z ≈ -0.8)
+    if (z > -2.0 && z < 0.45) continue;
     const slat = new THREE.Mesh(new THREE.BoxGeometry(0.1, 6.2, 0.18), slatMat);
     slat.position.set(-9.34, 3.4, z);
     group.add(slat);
   }
+
+  // Office Entrance Door on Left Wall (z = -0.8) — used by CEO/Boss & 3:00 AM Biryani Delivery Guy!
+  const doorFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.4 });
+  const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x4e3120, roughness: 0.48 });
+  const doorGlassMat = new THREE.MeshStandardMaterial({
+    color: 0x1e3a5f,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.16,
+    roughness: 0.18,
+    metalness: 0.25,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const doorFrame = new THREE.Group();
+  doorFrame.position.set(-9.34, 0, -0.8);
+  const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.25, 0.16), doorFrameMat);
+  jambL.position.set(0, 1.625, -0.92);
+  const jambR = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.25, 0.16), doorFrameMat);
+  jambR.position.set(0, 1.625, 0.92);
+  const jambTop = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.22, 2.02), doorFrameMat);
+  jambTop.position.set(0, 3.22, 0);
+  // Dark hallway recess backing behind door
+  const hallBack = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 3.1, 1.68),
+    new THREE.MeshBasicMaterial({ color: 0x050914 }),
+  );
+  hallBack.position.set(-0.08, 1.55, 0);
+  doorFrame.add(jambL, jambR, jambTop, hallBack);
+
+  // Glowing status transom strip above door (turns RED on Boss entry, AMBER/GREEN on Biryani delivery!)
+  const doorStripMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+  const doorStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 1.72), doorStripMat);
+  doorStrip.position.set(0.08, 3.44, 0);
+  doorFrame.add(doorStrip);
+
+  // Hinged door leaf swinging inward (+X)
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(0.02, 0, -0.82);
+  const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.11, 3.08, 1.64), doorWoodMat);
+  leaf.position.set(0, 1.54, 0.82);
+  const leafWindow = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.35, 0.96), doorGlassMat);
+  leafWindow.position.set(0, 2.08, 0.82);
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8, roughness: 0.22 });
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.06), brassMat);
+  handle.position.set(0.09, 1.32, 1.42);
+  doorPivot.add(leaf, leafWindow, handle);
+  doorFrame.add(doorPivot);
+
+  // Welcome doormat inside door
+  const matMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.1, 0.025, 1.75),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 }),
+  );
+  matMesh.position.set(0.7, 0.015, 0);
+  doorFrame.add(matMesh);
+
+  // Invisible generous click hitbox for door / receiving delivery
+  const doorHitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.4, 3.3, 2.2),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  doorHitMesh.position.set(0.55, 1.65, 0);
+  doorHitMesh.userData = { interactKind: 'door' };
+  doorFrame.add(doorHitMesh);
+  group.add(doorFrame);
+
+  // Cozy Wooden Wall Shelf + 3D Retro Lofi Night Music Radio/Speaker on Left Wall (visible from Desk POV!)
+  const radioShelfGroup = new THREE.Group();
+  radioShelfGroup.position.set(-9.02, 2.55, -5.05);
+  const radioShelf = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.1, 2.25), slatMat);
+  radioShelfGroup.add(radioShelf);
+  [-0.85, 0.85].forEach((bz) => {
+    const brk = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.22, 0.07), doorFrameMat);
+    brk.position.set(-0.08, -0.15, bz);
+    radioShelfGroup.add(brk);
+  });
+  // Mini potted succulent beside radio
+  const tinyPot = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.13, 0.1, 0.18, 10),
+    new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.7 }),
+  );
+  tinyPot.position.set(0.02, 0.14, -0.75);
+  const tinyPlant = new THREE.Mesh(
+    new THREE.DodecahedronGeometry(0.15, 0),
+    new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.7 }),
+  );
+  tinyPlant.position.set(0.02, 0.3, -0.75);
+  radioShelfGroup.add(tinyPot, tinyPlant);
+  // Small stack of books on opposite side
+  const bookColors = [0x38bdf8, 0xf43f5e, 0xfbbf24];
+  bookColors.forEach((hex, idx) => {
+    const bk = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.075, 0.44),
+      new THREE.MeshStandardMaterial({ color: hex, roughness: 0.65 }),
+    );
+    bk.position.set(0.02, 0.09 + idx * 0.078, 0.72);
+    bk.rotation.y = (idx - 1) * 0.12;
+    radioShelfGroup.add(bk);
+  });
+
+  // 3D Retro Lofi Speaker / Radio Unit (clickable to toggle offline Web Audio Lofi radio!)
+  const radioRoot = new THREE.Group();
+  radioRoot.position.set(0.05, 0.32, 0.0);
+  radioRoot.rotation.y = Math.PI * 0.42; // Angled nicely toward center office & desk POV
+  const radioCab = new THREE.Mesh(
+    new THREE.BoxGeometry(0.92, 0.52, 0.42),
+    new THREE.MeshStandardMaterial({ color: 0x6b4226, roughness: 0.52 }),
+  );
+  const radioFace = new THREE.Mesh(
+    new THREE.BoxGeometry(0.84, 0.44, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.2 }),
+  );
+  radioFace.position.z = 0.2;
+  radioRoot.add(radioCab, radioFace);
+
+  // Dual speaker woofer cones
+  const woofers: THREE.Mesh[] = [];
+  const wooferMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.35, metalness: 0.3 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.7 });
+  [-0.25, 0.25].forEach((wx) => {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.018, 8, 18), rimMat);
+    rim.position.set(wx, -0.02, 0.225);
+    radioRoot.add(rim);
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.05, 0.04, 14), wooferMat);
+    cone.rotation.x = Math.PI / 2;
+    cone.position.set(wx, -0.02, 0.22);
+    radioRoot.add(cone);
+    woofers.push(cone);
+  });
+
+  // Glowing dial bar + status LED
+  const dialMat = new THREE.MeshBasicMaterial({ color: 0x334155 });
+  const dial = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 0.02), dialMat);
+  dial.position.set(0, 0.145, 0.222);
+  radioRoot.add(dial);
+
+  const ledMat = new THREE.MeshBasicMaterial({ color: 0x475569 });
+  const led = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), ledMat);
+  led.position.set(0.36, 0.145, 0.23);
+  radioRoot.add(led);
+
+  // 5 animated equalizer bars between the woofers
+  const eqBars: THREE.Mesh[] = [];
+  const eqColors = [0x22d3ee, 0x2dd4bf, 0x34d399, 0xfbbf24, 0xfb7185];
+  for (let i = 0; i < 5; i++) {
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.024, 0.18, 0.025),
+      new THREE.MeshBasicMaterial({ color: eqColors[i] }),
+    );
+    bar.position.set(-0.072 + i * 0.036, -0.09, 0.228);
+    bar.scale.y = 0.2;
+    radioRoot.add(bar);
+    eqBars.push(bar);
+  }
+
+  // Carry handle & tilted telescopic antenna
+  const radioAnt = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.014, 0.72, 6), rimMat);
+  radioAnt.position.set(0.32, 0.54, -0.06);
+  radioAnt.rotation.z = -0.34;
+  radioRoot.add(radioAnt);
+
+  const radioHitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.3, 0.95, 0.9),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  radioHitMesh.userData = { interactKind: 'radio' };
+  radioRoot.add(radioHitMesh);
+  radioShelfGroup.add(radioRoot);
+  group.add(radioShelfGroup);
+
+  const lofiRadio: LofiRadioRig = {
+    root: radioRoot,
+    hitMesh: radioHitMesh,
+    eqBars,
+    woofers,
+    dialMat,
+    ledMat,
+  };
 
   // Right wall (backs the Tea Corner / Cha Station!)
   const rightWall = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.6, 17.5), wallMat);
@@ -791,6 +1005,10 @@ export function buildTeamOfficeRoom(
     starMat,
     warmWinMat: warmMat,
     coolWinMat: coolMat,
+    doorPivot,
+    doorStripMat,
+    doorHitMesh,
+    lofiRadio,
     extraTextures,
   };
 }
@@ -1800,6 +2018,283 @@ export function buildTeamLeadCharacter(): TeamLeadRig {
   root.add(headGroup);
 
   return { root, headGroup, leftArm, rightArm, leftLeg, rightLeg, visionConeMat };
+}
+
+/**
+ * Surprise 3D CEO / Boss character ("বস আসছে!") wearing an executive black suit,
+ * crimson silk tie, dark glasses, gold watch, briefcase, and pulsing crimson alert floor ring!
+ */
+export function buildCeoBossCharacter(): CeoBossRig {
+  const root = new THREE.Group();
+  root.scale.setScalar(1.13);
+
+  const suitMat = new THREE.MeshStandardMaterial({ color: 0x0b0f19, roughness: 0.34, metalness: 0.18 });
+  const vestMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42 });
+  const shirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.42 });
+  const tieMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.28,
+    roughness: 0.32,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc88959, roughness: 0.52 });
+  const hairMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48 }); // silver-streaked
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.5,
+    metalness: 0.85,
+    roughness: 0.2,
+  });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0x09090b, roughness: 0.2, metalness: 0.35 });
+
+  const alertRingMat = new THREE.MeshBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.48,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.98, 28), alertRingMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.035;
+  root.add(ring);
+
+  const makeLeg = (x: number) => {
+    const lg = new THREE.Group();
+    lg.position.set(x, 0.74, 0);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.66, 0.24), suitMat);
+    leg.position.y = -0.33;
+    leg.castShadow = true;
+    lg.add(leg);
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.38), shoeMat);
+    shoe.position.set(0, -0.68, -0.06);
+    lg.add(shoe);
+    return lg;
+  };
+  const leftLeg = makeLeg(-0.15);
+  const rightLeg = makeLeg(0.15);
+  root.add(leftLeg, rightLeg);
+
+  // Broad executive torso
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.72, 0.35), suitMat);
+  torso.position.y = 1.1;
+  torso.castShadow = true;
+  root.add(torso);
+  const vest = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.5, 0.04), vestMat);
+  vest.position.set(0, 1.12, -0.17);
+  const shirt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.32, 0.05), shirtMat);
+  shirt.position.set(0, 1.24, -0.175);
+  const tie = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.4, 0.06), tieMat);
+  tie.position.set(0, 1.16, -0.185);
+  const pin = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.04), goldMat);
+  pin.position.set(0.19, 1.28, -0.18);
+  root.add(vest, shirt, tie, pin);
+
+  // Left arm carrying leather executive briefcase
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.4, 1.38, 0);
+  const lSl = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.54, 0.18), suitMat);
+  lSl.position.y = -0.25;
+  const lHand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), skinMat);
+  lHand.position.y = -0.54;
+  const watch = new THREE.Mesh(new THREE.CylinderGeometry(0.092, 0.092, 0.045, 10), goldMat);
+  watch.position.y = -0.47;
+  const briefcase = new THREE.Mesh(
+    new THREE.BoxGeometry(0.12, 0.34, 0.46),
+    new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.38, metalness: 0.15 }),
+  );
+  briefcase.position.set(-0.04, -0.74, -0.02);
+  const clasp = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.1), goldMat);
+  clasp.position.set(-0.04, -0.6, -0.02);
+  leftArm.add(lSl, lHand, watch, briefcase, clasp);
+  root.add(leftArm);
+
+  // Right arm (raises to scold!)
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.4, 1.38, 0);
+  const rSl = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.54, 0.18), suitMat);
+  rSl.position.y = -0.25;
+  const rHand = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), skinMat);
+  rHand.position.y = -0.54;
+  rightArm.add(rSl, rHand);
+  root.add(rightArm);
+
+  // Head + slicked hair + stern brows + executive sunglasses + gold crown pin
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.48, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.42), skinMat);
+  head.position.y = 0.22;
+  head.castShadow = true;
+  const hair = new THREE.Mesh(new THREE.BoxGeometry(0.47, 0.15, 0.45), hairMat);
+  hair.position.set(0, 0.45, 0.02);
+  const shadesMat = new THREE.MeshStandardMaterial({ color: 0x020617, metalness: 0.9, roughness: 0.1 });
+  const shades = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.04), shadesMat);
+  shades.position.set(0, 0.25, -0.215);
+  const browMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.03), browMat);
+  browL.position.set(-0.1, 0.325, -0.215);
+  browL.rotation.z = -0.22;
+  const browR = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.03, 0.03), browMat);
+  browR.position.set(0.1, 0.325, -0.215);
+  browR.rotation.z = 0.22;
+  const stache = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.05, 0.04), hairMat);
+  stache.position.set(0, 0.13, -0.215);
+  // Floating tiny golden CEO badge chevron overhead
+  const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), goldMat);
+  crown.position.set(0, 0.72, 0);
+  headGroup.add(head, hair, shades, browL, browR, stache, crown);
+  root.add(headGroup);
+
+  root.visible = false;
+  return { root, headGroup, leftArm, rightArm, leftLeg, rightLeg, alertRingMat };
+}
+
+/**
+ * 3:00 AM Kacchi Biryani & Singara Delivery Guy waiting happily at the office door
+ * carrying stacked steaming Biryani boxes + crispy Singara packet!
+ */
+export function buildDeliveryGuyCharacter(): DeliveryGuyRig {
+  const root = new THREE.Group();
+
+  const poloMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.5 }); // Vibrant Dhaka food-rider pink-red
+  const accentMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.45 });
+  const jeansMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.72 });
+  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xc28150, roughness: 0.55 });
+  const boxMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.6 });
+  const lidMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5 });
+  const bagMat = new THREE.MeshStandardMaterial({ color: 0x9f1239, roughness: 0.45 });
+
+  // Glowing emerald/amber floor pickup ring
+  const pickupRingMat = new THREE.MeshBasicMaterial({
+    color: 0x34d399,
+    transparent: true,
+    opacity: 0.55,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.96, 28), pickupRingMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.035;
+  root.add(ring);
+
+  // Legs
+  [-0.13, 0.13].forEach((lx) => {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.62, 0.21), jeansMat);
+    leg.position.set(lx, 0.36, 0);
+    leg.castShadow = true;
+    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.1, 0.32), shoeMat);
+    shoe.position.set(lx, 0.05, -0.05);
+    root.add(leg, shoe);
+  });
+
+  // Torso + insulated delivery backpack
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.64, 0.3), poloMat);
+  torso.position.y = 1.0;
+  torso.castShadow = true;
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 0.32), accentMat);
+  stripe.position.y = 1.02;
+  const pack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.54, 0.34), bagMat);
+  pack.position.set(0, 1.06, 0.32);
+  pack.castShadow = true;
+  const packStrip = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.09, 0.04), accentMat);
+  packStrip.position.set(0, 1.12, 0.49);
+  root.add(torso, stripe, pack, packStrip);
+
+  // Arms held forward holding the steaming Biryani & Singara boxes
+  const leftArm = new THREE.Group();
+  leftArm.position.set(-0.33, 1.24, 0);
+  const lSl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.46, 0.15), poloMat);
+  lSl.position.set(0.03, -0.14, -0.2);
+  lSl.rotation.x = 1.15;
+  leftArm.add(lSl);
+  root.add(leftArm);
+
+  const rightArm = new THREE.Group();
+  rightArm.position.set(0.33, 1.24, 0);
+  const rSl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.46, 0.15), poloMat);
+  rSl.position.set(-0.03, -0.14, -0.2);
+  rSl.rotation.x = 1.15;
+  rightArm.add(rSl);
+  root.add(rightArm);
+
+  // Stacked hot Kacchi Biryani boxes + Singara paper bag!
+  const foodTray = new THREE.Group();
+  foodTray.position.set(0, 1.08, -0.5);
+  for (let i = 0; i < 2; i++) {
+    const bBox = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.16, 0.44), boxMat);
+    bBox.position.y = i * 0.18;
+    bBox.castShadow = true;
+    const bLid = new THREE.Mesh(new THREE.BoxGeometry(0.61, 0.045, 0.47), lidMat);
+    bLid.position.y = i * 0.18 + 0.09;
+    const bTape = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.19, 0.48), poloMat);
+    bTape.position.y = i * 0.18 + 0.01;
+    foodTray.add(bBox, bLid, bTape);
+  }
+  // Golden Singara packet sitting on top!
+  const singaraBag = new THREE.Mesh(
+    new THREE.BoxGeometry(0.26, 0.18, 0.22),
+    new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.85 }),
+  );
+  singaraBag.position.set(0.12, 0.39, 0);
+  singaraBag.rotation.y = 0.25;
+  const raitaCup = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.06, 0.13, 10),
+    new THREE.MeshStandardMaterial({ color: 0xecfdf5, roughness: 0.35 }),
+  );
+  raitaCup.position.set(-0.16, 0.36, 0.04);
+  foodTray.add(singaraBag, raitaCup);
+
+  // Aroma steam puffs rising off the hot Kacchi Biryani
+  const steamMeshes: THREE.Mesh[] = [];
+  const steamMat = new THREE.MeshBasicMaterial({
+    color: 0xfef3c7,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  for (let i = 0; i < 4; i++) {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), steamMat.clone());
+    puff.position.set((i - 1.5) * 0.11, 0.52 + i * 0.1, 0);
+    foodTray.add(puff);
+    steamMeshes.push(puff);
+  }
+  root.add(foodTray);
+
+  // Smiling Head + Delivery Cap
+  const headGroup = new THREE.Group();
+  headGroup.position.set(0, 1.35, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.38), skinMat);
+  head.position.y = 0.2;
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(0.43, 0.15, 0.41), poloMat);
+  cap.position.set(0, 0.41, 0);
+  const brim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.22), accentMat);
+  brim.position.set(0, 0.36, -0.26);
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  [-0.09, 0.09].forEach((ex) => {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.02), eyeMat);
+    eye.position.set(ex, 0.23, -0.195);
+    headGroup.add(eye);
+  });
+  const smile = new THREE.Mesh(
+    new THREE.BoxGeometry(0.16, 0.04, 0.02),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  );
+  smile.position.set(0, 0.12, -0.195);
+  headGroup.add(head, cap, brim, smile);
+  root.add(headGroup);
+
+  const hitMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(1.5, 2.3, 1.6),
+    new THREE.MeshBasicMaterial({ visible: false }),
+  );
+  hitMesh.position.y = 1.1;
+  hitMesh.userData = { interactKind: 'delivery' };
+  root.add(hitMesh);
+
+  root.visible = false;
+  return { root, headGroup, leftArm, rightArm, foodTray, steamMeshes, pickupRingMat, hitMesh };
 }
 
 const BN_NUMS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'] as const;

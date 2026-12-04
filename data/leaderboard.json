@@ -1,0 +1,57 @@
+[
+  {
+    "id": "seed-1",
+    "name": "তানভীর (বনানী)",
+    "score": 1840,
+    "leads": 140,
+    "salaryTk": 2450,
+    "bestStreak": 19,
+    "shiftTime": "ভোর ৫:২০ (OT)",
+    "shiftCompleted": true,
+    "dateLabel": "টপ হাসলার"
+  },
+  {
+    "id": "seed-2",
+    "name": "নুসরাত (গুলশান)",
+    "score": 1420,
+    "leads": 110,
+    "salaryTk": 2100,
+    "bestStreak": 15,
+    "shiftTime": "ভোর ৫:০৫ (OT)",
+    "shiftCompleted": true,
+    "dateLabel": "গুলশান ফ্লোর"
+  },
+  {
+    "id": "seed-3",
+    "name": "সজীব (মিরপুর)",
+    "score": 1090,
+    "leads": 85,
+    "salaryTk": 1750,
+    "bestStreak": 12,
+    "shiftTime": "ভোর ৪:২৮",
+    "shiftCompleted": false,
+    "dateLabel": "মিরপুর ডেস্ক"
+  },
+  {
+    "id": "seed-4",
+    "name": "মেহেদী (উত্তরা)",
+    "score": 820,
+    "leads": 62,
+    "salaryTk": 1400,
+    "bestStreak": 9,
+    "shiftTime": "রাত ৩:১৫",
+    "shiftCompleted": false,
+    "dateLabel": "উত্তরা টিম"
+  },
+  {
+    "id": "seed-5",
+    "name": "রফিক (ধানমন্ডি)",
+    "score": 540,
+    "leads": 41,
+    "salaryTk": 1200,
+    "bestStreak": 7,
+    "shiftTime": "রাত ২:০২",
+    "shiftCompleted": false,
+    "dateLabel": "ধানমন্ডি"
+  }
+]

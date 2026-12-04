@@ -7,20 +7,26 @@ import {
   Coffee,
   Copy,
   Crown,
+  Globe,
   Hand,
   Link2,
   LogOut,
+  Mic,
   Monitor,
   Moon,
+  Music,
   Play,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   Trophy,
   UserCheck,
   Users,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
+  WifiOff,
   X,
   Zap,
 } from 'lucide-react';
@@ -36,6 +42,7 @@ import {
   type ItemKind,
   type LeaderboardEntry,
 } from '../game/types';
+import { PWAInstallButton } from './PWABanner';
 
 export type LaunchTab = 'solo' | 'multi' | 'lane';
 
@@ -44,6 +51,8 @@ interface TitleOverlayProps {
   selectedCoworkerId: number;
   bestScore: number;
   muted: boolean;
+  lofiPlaying: boolean;
+  isOnline: boolean;
   onTabChange: (tab: LaunchTab) => void;
   onSelectCoworker: (id: number) => void;
   onStartSolo: () => void;
@@ -51,6 +60,7 @@ interface TitleOverlayProps {
   onOpenLeaderboard: () => void;
   onOpenGuide: () => void;
   onToggleMute: () => void;
+  onToggleLofi: () => void;
 }
 
 export function TitleOverlay({
@@ -58,6 +68,8 @@ export function TitleOverlay({
   selectedCoworkerId,
   bestScore,
   muted,
+  lofiPlaying,
+  isOnline,
   onTabChange,
   onSelectCoworker,
   onStartSolo,
@@ -65,19 +77,20 @@ export function TitleOverlay({
   onOpenLeaderboard,
   onOpenGuide,
   onToggleMute,
+  onToggleLofi,
 }: TitleOverlayProps) {
   const chosen = COWORKER_PROFILES[selectedCoworkerId] ?? COWORKER_PROFILES[5];
 
   const subtitle =
     launchTab === 'multi'
-      ? 'লাইভ অনলাইন কো-অপ অফিস · সহকর্মীদের সাথে খেলুন'
+      ? 'লাইভ অনলাইন কো-অপ অফিস · ভয়েস চ্যাটসহ খেলুন'
       : launchTab === 'lane'
         ? 'USA Marketplace লেন হাসল 3D'
-        : 'সন্ধ্যা ৭:০০ – ভোর ৫:০০ · USA Marketplace শিফট';
+        : 'সন্ধ্যা ৭:০০ – ভোর ৫:০০ · ১০০% অফলাইন একক শিফট';
 
   return (
     <div className="pointer-events-none fixed inset-0 z-30 flex flex-col justify-between p-4 sm:p-7">
-      {/* Top Bar: Kicker + Best Score */}
+      {/* Top Bar: Kicker + Install + Lofi + Best Score */}
       <div className="flex items-start justify-between gap-3">
         <div className="pointer-events-auto">
           <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-400/40 bg-[#081226]/92 px-3 py-1 text-xs font-bold tracking-wide text-cyan-200 shadow-lg">
@@ -91,11 +104,29 @@ export function TitleOverlay({
           </p>
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-2">
+          <PWAInstallButton />
           <div className="hidden items-center gap-1.5 rounded-xl border border-amber-400/40 bg-[#121226]/92 px-3 py-2 text-xs font-bold text-amber-200 shadow-lg sm:flex tabular-nums whitespace-nowrap">
             <Trophy className="h-3.5 w-3.5 text-amber-300" />
             সেরা স্কোর {formatBnNumber(bestScore)}
           </div>
+          {launchTab !== 'lane' && (
+            <button
+              type="button"
+              onClick={onToggleLofi}
+              className={`flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-lg transition cursor-pointer whitespace-nowrap shrink-0 ${
+                lofiPlaying
+                  ? 'border-amber-300/80 bg-amber-500/25 text-amber-100'
+                  : 'border-white/18 bg-[#0b1228]/92 text-slate-100 hover:bg-slate-800'
+              }`}
+              title="রাতের লো-ফাই মিউজিক (L)"
+            >
+              <Music className={`h-4 w-4 ${lofiPlaying ? 'text-amber-300' : 'text-slate-300'}`} />
+              <span className="hidden md:inline">
+                {lofiPlaying ? 'লো-ফাই: চালু' : 'লো-ফাই: বন্ধ'}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onToggleMute}
@@ -177,6 +208,14 @@ export function TitleOverlay({
           </div>
         )}
 
+        {/* Offline note specifically on Multiplayer tab */}
+        {launchTab === 'multi' && !isOnline && (
+          <div className="flex items-center gap-2 rounded-xl border border-amber-400/50 bg-amber-950/50 px-3 py-2 text-xs font-semibold text-amber-100">
+            <WifiOff className="h-4 w-4 shrink-0 text-amber-300" />
+            <span>ইন্টারনেট নেই · একক খেলা ও লেন হাসল ১০০% অফলাইনে চলবে!</span>
+          </div>
+        )}
+
         {/* Primary Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
           {launchTab === 'multi' ? (
@@ -205,7 +244,7 @@ export function TitleOverlay({
             className="flex items-center justify-center gap-1.5 rounded-xl border border-white/16 bg-slate-800/95 px-3.5 py-3 text-xs font-bold text-amber-200 hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0 sm:text-sm"
           >
             <Trophy className="h-4 w-4 text-amber-300" />
-            লিডারবোর্ড
+            গ্লোবাল লিডারবোর্ড
           </button>
 
           <button
@@ -623,6 +662,7 @@ interface GameOverModalProps {
   myPlayerId: string | null;
   defaultName: string;
   scoreSaved: boolean;
+  isOnline: boolean;
   onSaveScore: (name: string) => void;
   onRestart: () => void;
   onOpenLeaderboard: () => void;
@@ -637,6 +677,7 @@ export function GameOverModal({
   myPlayerId,
   defaultName,
   scoreSaved,
+  isOnline,
   onSaveScore,
   onRestart,
   onOpenLeaderboard,
@@ -714,10 +755,16 @@ export function GameOverModal({
               </div>
             </div>
             <div className="rounded-xl border border-white/10 bg-slate-900/90 p-2.5 text-center">
-              <div className="text-[10px] font-semibold text-rose-300">ফাইন</div>
-              <div className="text-xs font-extrabold text-rose-300 tabular-nums mt-1">
+              <div className="text-[10px] font-semibold text-rose-300">মোট ফাইন</div>
+              <div className="mt-1 text-xs font-extrabold text-rose-300 tabular-nums">
                 {toBnDigits(teamHud.finesCount)} বার · -৳{formatBnNumber(teamHud.finesTotalTk)}
               </div>
+              {teamHud.bossCaughtCount > 0 && (
+                <div className="mt-0.5 text-[9px] font-semibold text-red-200/90 tabular-nums">
+                  বস ফাইন: {toBnDigits(teamHud.bossCaughtCount)} বার (-৳
+                  {formatBnNumber(teamHud.bossFineTotalTk)})
+                </div>
+              )}
             </div>
             <div className="rounded-xl border border-white/10 bg-slate-900/90 p-2.5 text-center">
               <div className="text-[10px] font-semibold text-cyan-300">টাস্ক সম্পন্ন</div>
@@ -804,10 +851,12 @@ export function GameOverModal({
         {/* Save Score to Bengali Leaderboard */}
         <div className="mt-4">
           {scoreSaved ? (
-            <div className="flex items-center justify-between rounded-xl border border-emerald-400/50 bg-emerald-950/60 px-3.5 py-2 text-xs font-bold text-emerald-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/50 bg-emerald-950/60 px-3.5 py-2 text-xs font-bold text-emerald-200">
               <span className="flex items-center gap-1.5">
-                <Check className="h-4 w-4 text-emerald-300" />
-                স্কোর লিডারবোর্ডে সেভ হয়েছে!
+                <Check className="h-4 w-4 shrink-0 text-emerald-300" />
+                {isOnline
+                  ? 'স্কোর গ্লোবাল লিডারবোর্ডে সেভ হয়েছে!'
+                  : 'লোকাল সেভ হয়েছে — ইন্টারনেট এলে গ্লোবাল লিডারবোর্ডে সিঙ্ক হবে!'}
               </span>
               <button
                 type="button"
@@ -860,7 +909,7 @@ export function GameOverModal({
             className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-800 px-3.5 py-2.5 text-xs font-bold text-amber-200 hover:bg-slate-700 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Trophy className="h-4 w-4 text-amber-300" />
-            লিডারবোর্ড
+            গ্লোবাল লিডারবোর্ড
           </button>
 
           <button
@@ -879,43 +928,110 @@ export function GameOverModal({
 /* =========================== LEADERBOARD MODAL =========================== */
 
 interface LeaderboardModalProps {
-  entries: LeaderboardEntry[];
+  globalEntries: LeaderboardEntry[];
+  localEntries: LeaderboardEntry[];
+  isOnline: boolean;
+  loadingGlobal: boolean;
+  pendingSyncCount: number;
+  onRefreshGlobal: () => void;
   onClose: () => void;
 }
 
-export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
+export function LeaderboardModal({
+  globalEntries,
+  localEntries,
+  isOnline,
+  loadingGlobal,
+  pendingSyncCount,
+  onRefreshGlobal,
+  onClose,
+}: LeaderboardModalProps) {
+  const [tab, setTab] = useState<'global' | 'local'>('global');
+  const rows = tab === 'global' ? globalEntries : localEntries;
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#040712]/82 p-4">
-      <div className="w-full max-w-xl rounded-2xl border border-amber-400/35 bg-[#0a1228] p-5 shadow-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+      <div className="w-full max-w-2xl rounded-2xl border border-amber-400/35 bg-[#0a1228] p-5 shadow-2xl">
+        <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-3">
           <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-amber-300" />
-            <h2 className="font-display text-xl font-bold text-white">Metabriz IT লিডারবোর্ড</h2>
+            <Trophy className="h-5 w-5 shrink-0 text-amber-300" />
+            <div>
+              <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+                গ্লোবাল লিডারবোর্ড (Top Night Shift Heroes)
+              </h2>
+              <p className="text-[11px] font-semibold text-slate-400">
+                {!isOnline
+                  ? 'অফলাইন ক্যাশ দেখানো হচ্ছে · অনলাইন হলে অটো-সিঙ্ক হবে'
+                  : pendingSyncCount > 0
+                    ? `${toBnDigits(pendingSyncCount)}টি লোকাল স্কোর সিঙ্কের অপেক্ষায়...`
+                    : 'সকল খেলোয়াড়ের USA লিড, শেষ বেতন (৳) ও সেরা স্কোর'}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/12 bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
             aria-label="বন্ধ করুন"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-3 max-h-[60vh] overflow-x-auto overflow-y-auto rounded-xl border border-white/10 bg-slate-900/70">
+        {/* Tab Switcher + Refresh */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-xl border border-white/10 bg-[#050918] p-1">
+            <button
+              type="button"
+              onClick={() => setTab('global')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                tab === 'global'
+                  ? 'bg-amber-400 text-[#1a1103]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              গ্লোবাল টপ
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('local')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
+                tab === 'local'
+                  ? 'bg-cyan-400 text-[#041d22]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              আমার লোকাল
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={onRefreshGlobal}
+            disabled={loadingGlobal || !isOnline}
+            className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-100 hover:bg-slate-700 disabled:opacity-45 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 text-cyan-300 ${loadingGlobal ? 'animate-spin' : ''}`} />
+            {loadingGlobal ? 'রিফ্রেশ হচ্ছে...' : 'রিফ্রেশ'}
+          </button>
+        </div>
+
+        <div className="mt-3 max-h-[56vh] overflow-x-auto overflow-y-auto rounded-xl border border-white/10 bg-slate-900/70">
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className="border-b border-white/10 bg-slate-950/80 text-[11px] font-bold text-slate-300">
               <tr>
                 <th className="px-3 py-2">#</th>
-                <th className="px-2 py-2">বিশেষজ্ঞ</th>
+                <th className="px-2 py-2">খেলোয়াড়</th>
+                <th className="px-2 py-2 text-right">USA লিড</th>
+                <th className="px-2 py-2 text-right">শেষ বেতন (৳)</th>
                 <th className="px-2 py-2 text-right">স্কোর</th>
-                <th className="px-2 py-2 text-right">লিড</th>
-                <th className="hidden px-2 py-2 text-right sm:table-cell">শিফট</th>
-                <th className="px-3 py-2 text-right">স্ট্রিক</th>
+                <th className="hidden px-3 py-2 text-right sm:table-cell">শিফট</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-white/8 tabular-nums">
-              {entries.map((entry, idx) => (
+              {rows.map((entry, idx) => (
                 <tr
                   key={entry.id}
                   className={
@@ -930,26 +1046,31 @@ export function LeaderboardModal({ entries, onClose }: LeaderboardModalProps) {
                     {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : toBnDigits(idx + 1)}
                   </td>
                   <td className="px-2 py-2 font-bold">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate">{entry.name}</span>
                       {entry.shiftCompleted && (
                         <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 whitespace-nowrap">
                           ভোর ৫টা
                         </span>
                       )}
+                      {entry.pendingSync && (
+                        <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-bold text-amber-200 whitespace-nowrap">
+                          সিঙ্ক বাকি
+                        </span>
+                      )}
                     </div>
                   </td>
-                  <td className="px-2 py-2 text-right font-extrabold text-white">
-                    {formatBnNumber(entry.score)}
-                  </td>
-                  <td className="px-2 py-2 text-right text-emerald-300">
+                  <td className="px-2 py-2 text-right font-bold text-emerald-300 whitespace-nowrap">
                     {formatBnNumber(entry.leads)}
                   </td>
-                  <td className="hidden px-2 py-2 text-right text-xs text-slate-300 sm:table-cell whitespace-nowrap">
-                    {entry.shiftTime}
+                  <td className="px-2 py-2 text-right font-bold text-amber-300 whitespace-nowrap">
+                    ৳{formatBnNumber(entry.salaryTk ?? 1000)}
                   </td>
-                  <td className="px-3 py-2 text-right text-amber-300">
-                    {toBnDigits(entry.bestStreak)}
+                  <td className="px-2 py-2 text-right font-extrabold text-white whitespace-nowrap">
+                    {formatBnNumber(entry.score)}
+                  </td>
+                  <td className="hidden px-3 py-2 text-right text-xs text-slate-300 sm:table-cell whitespace-nowrap">
+                    {entry.shiftTime}
                   </td>
                 </tr>
               ))}
@@ -1076,6 +1197,49 @@ export function ItemGuideModal({ mode, onClose }: ItemGuideModalProps) {
                   <strong>WASD / তীর</strong> বা ফ্লোরে ক্লিক করে হেঁটে ঘুমন্ত সহকর্মীর ডেস্কের
                   পাশে গিয়ে <strong>E / Space</strong> চেপে নক করুন (“ঘুমাই নাই ভাই, চিন্তা
                   করতেছিলাম!”)। ৪ সংখ্যার রুম কোডে বন্ধুদের সাথেও খেলতে পারবেন!
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-xl border border-red-400/35 bg-red-950/30 p-3">
+              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-300" />
+              <div>
+                <div className="font-bold text-white">
+                  ৬. সাবধান! বস আসছে! (-৳৫০০ ফাইন)
+                </div>
+                <p className="mt-0.5 text-slate-300">
+                  রাত ১:৩০ – ৩:৩০টার মধ্যে হঠাৎ সাইরেন বাজিয়ে CEO/বস ১৫ সেকেন্ডের জন্য অফিসে
+                  ঢুকবেন! ঘুমানো, সিট ছেড়ে ঘোরা বা চা কর্নারে দাঁড়ানো অবস্থায় ধরা পড়লেই{' '}
+                  <strong>৳৫০০ ফাইন!</strong> অ্যালার্ট দেখলেই <strong>R</strong> চেপে নিজের সিটে
+                  বসুন।
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-xl border border-amber-300/35 bg-lime-950/30 p-3">
+              <UtensilsCrossed className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+              <div>
+                <div className="font-bold text-white">
+                  ৭. রাত ৩টার কাচ্চি বিরিয়ানি ও সিঙ্গারা ট্রিট
+                </div>
+                <p className="mt-0.5 text-slate-300">
+                  রাত ৩টার দিকে ডেলিভারি ভাই গরম বিরিয়ানি ও সিঙ্গারা নিয়ে বাম দরজায় আসবেন। দরজায়
+                  গিয়ে <strong>E / Space</strong> বা ক্লিক করে খাবার রিসিভ করলে{' '}
+                  <strong>সব ৭ সহকর্মীর ১০০% এনার্জি</strong> ফুল হয়ে যাবে!
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-start gap-3 rounded-xl border border-cyan-400/30 bg-cyan-950/25 p-3">
+              <Mic className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" />
+              <div>
+                <div className="font-bold text-white">
+                  ৮. লো-ফাই রেডিও (L), ভয়েস চ্যাট ও অফলাইন মোড
+                </div>
+                <p className="mt-0.5 text-slate-300">
+                  বাম দেওয়ালের 3D রেডিওতে ক্লিক করে বা <strong>L</strong> চেপে রাতের লো-ফাই মিউজিক
+                  চালান। মাল্টিপ্লেয়ার রুমে <strong>মাইক চালু</strong> করে বন্ধুদের সাথে কথা বলুন —
+                  কথা বললে নামের পাশে সবুজ রিং জ্বলবে! একক খেলা ১০০% অফলাইনে চলে।
                 </p>
               </div>
             </div>

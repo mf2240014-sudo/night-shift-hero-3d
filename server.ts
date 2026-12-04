@@ -131,6 +131,8 @@ interface ServerPlayer {
   windowStartMs: number;
   lastEmoteMs: number;
   lastTaskActionMs: number;
+  peerId: string | null;
+  isSpeaking: boolean;
 }
 
 interface Waypoint {
@@ -187,6 +189,20 @@ interface GameRoom {
   teamLeadDir: number;
   teamLeadYaw: number;
   teamLeadPauseTimer: number;
+  // Surprise CEO Boss entry ("বস আসছে!")
+  bossPhase: 'none' | 'warning' | 'patrolling' | 'leaving';
+  bossX: number;
+  bossZ: number;
+  bossYaw: number;
+  bossTimer: number;
+  bossNextTriggerSec: number;
+  bossWaypointIdx: number;
+  bossScoldedIds: Set<number>;
+  // 3:00 AM Kacchi Biryani & Singara Delivery Treat
+  deliveryActive: boolean;
+  deliveryCollected: boolean;
+  deliveryTimeLeft: number;
+  deliveryNextTriggerSec: number;
   nextFxId: number;
   lastActivityMs: number;
   players: Map<string, ServerPlayer>;
@@ -194,6 +210,122 @@ interface GameRoom {
 }
 
 const rooms = new Map<string, GameRoom>();
+
+const DOOR_X = -8.15;
+const DOOR_Z = -0.8;
+
+// -------- Persistent Global High-Score Leaderboard (JSON file backed) --------
+interface GlobalLeaderboardRow {
+  id: string;
+  name: string;
+  score: number;
+  leads: number;
+  salaryTk: number;
+  bestStreak: number;
+  shiftTime: string;
+  shiftCompleted: boolean;
+  dateLabel: string;
+}
+
+const LEADERBOARD_FILE = path.resolve(process.cwd(), 'data', 'leaderboard.json');
+const SEEDED_GLOBAL_BOARD: GlobalLeaderboardRow[] = [
+  {
+    id: 'seed-1',
+    name: 'তানভীর (বনানী)',
+    score: 1840,
+    leads: 140,
+    salaryTk: 2450,
+    bestStreak: 19,
+    shiftTime: 'ভোর ৫:২০ (OT)',
+    shiftCompleted: true,
+    dateLabel: 'টপ হাসলার',
+  },
+  {
+    id: 'seed-2',
+    name: 'নুসরাত (গুলশান)',
+    score: 1420,
+    leads: 110,
+    salaryTk: 2100,
+    bestStreak: 15,
+    shiftTime: 'ভোর ৫:০৫ (OT)',
+    shiftCompleted: true,
+    dateLabel: 'গুলশান ফ্লোর',
+  },
+  {
+    id: 'seed-3',
+    name: 'সজীব (মিরপুর)',
+    score: 1090,
+    leads: 85,
+    salaryTk: 1750,
+    bestStreak: 12,
+    shiftTime: 'ভোর ৪:২৮',
+    shiftCompleted: false,
+    dateLabel: 'মিরপুর ডেস্ক',
+  },
+  {
+    id: 'seed-4',
+    name: 'মেহেদী (উত্তরা)',
+    score: 820,
+    leads: 62,
+    salaryTk: 1400,
+    bestStreak: 9,
+    shiftTime: 'রাত ৩:১৫',
+    shiftCompleted: false,
+    dateLabel: 'উত্তরা টিম',
+  },
+  {
+    id: 'seed-5',
+    name: 'রফিক (ধানমন্ডি)',
+    score: 540,
+    leads: 41,
+    salaryTk: 1200,
+    bestStreak: 7,
+    shiftTime: 'রাত ২:০২',
+    shiftCompleted: false,
+    dateLabel: 'ধানমন্ডি',
+  },
+];
+
+let globalBoardCache: GlobalLeaderboardRow[] | null = null;
+const lbPostRate = new Map<string, { count: number; startMs: number }>();
+
+function loadGlobalBoard(): GlobalLeaderboardRow[] {
+  if (globalBoardCache) return globalBoardCache;
+  try {
+    if (fs.existsSync(LEADERBOARD_FILE)) {
+      const raw = fs.readFileSync(LEADERBOARD_FILE, 'utf8');
+      const parsed = JSON.parse(raw) as GlobalLeaderboardRow[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        globalBoardCache = parsed.slice(0, 25);
+        return globalBoardCache;
+      }
+    }
+  } catch {
+    // Fallback to seeded leaderboard if file unreadable
+  }
+  globalBoardCache = [...SEEDED_GLOBAL_BOARD];
+  return globalBoardCache;
+}
+
+function persistGlobalBoard(rows: GlobalLeaderboardRow[]): void {
+  globalBoardCache = rows;
+  try {
+    const dir = path.dirname(LEADERBOARD_FILE);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${LEADERBOARD_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(rows, null, 2), 'utf8');
+    fs.renameSync(tmp, LEADERBOARD_FILE);
+  } catch {
+    // Non-fatal if filesystem is read-only
+  }
+}
+
+function sanitizePeerId(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return /^[a-zA-Z0-9_-]{4,64}$/.test(trimmed) ? trimmed : null;
+}
 
 function buildPathToTea(layout: DeskLayout, slot: 0 | 1): Waypoint[] {
   const slotZ = TEA_STAND_Z + (slot === 0 ? -0.18 : 1.08);
@@ -304,6 +436,8 @@ function buildSnapshot(room: GameRoom): NetRoomSnapshot {
       alertsFixed: p.alertsFixed,
       cheers: p.cheers,
       isHost: p.id === room.hostPlayerId,
+      peerId: p.peerId,
+      isSpeaking: p.isSpeaking,
     }))
     .sort((a, b) => b.score - a.score || a.coworkerId - b.coworkerId);
 
@@ -345,6 +479,14 @@ function buildSnapshot(room: GameRoom): NetRoomSnapshot {
     cheersGiven: room.cheersGiven,
     teamLeadX: Number(room.teamLeadX.toFixed(3)),
     teamLeadYaw: Number(room.teamLeadYaw.toFixed(3)),
+    bossPhase: room.bossPhase,
+    bossX: Number(room.bossX.toFixed(3)),
+    bossZ: Number(room.bossZ.toFixed(3)),
+    bossYaw: Number(room.bossYaw.toFixed(3)),
+    bossTimeLeft: Number(Math.max(0, room.bossTimer).toFixed(1)),
+    deliveryActive: room.deliveryActive && !room.deliveryCollected,
+    deliveryTimeLeft: Number(Math.max(0, room.deliveryTimeLeft).toFixed(1)),
+    deliveryCollected: room.deliveryCollected,
     players,
     coworkers,
   };
@@ -433,6 +575,18 @@ function resetRoomForShift(room: GameRoom): void {
   room.teamLeadDir = 1;
   room.teamLeadYaw = -Math.PI / 2;
   room.teamLeadPauseTimer = 0;
+  room.bossPhase = 'none';
+  room.bossX = -9.15;
+  room.bossZ = -0.8;
+  room.bossYaw = -Math.PI / 2;
+  room.bossTimer = 0;
+  room.bossNextTriggerSec = 97.5 + Math.random() * 11; // 1:30 AM – 2:15 AM
+  room.bossWaypointIdx = 0;
+  room.bossScoldedIds.clear();
+  room.deliveryActive = false;
+  room.deliveryCollected = false;
+  room.deliveryTimeLeft = 0;
+  room.deliveryNextTriggerSec = 119; // ~3:00 AM
 
   const fresh = createInitialCoworkers();
   for (const player of room.players.values()) {
@@ -1117,6 +1271,159 @@ function tickRoom(room: GameRoom, dt: number): void {
     }
   }
 
+  // ---- Surprise CEO / Boss Entry ("বস আসছে!") ----
+  if (
+    room.bossPhase === 'none' &&
+    !room.deliveryActive &&
+    room.elapsedSec >= room.bossNextTriggerSec
+  ) {
+    room.bossPhase = 'warning';
+    room.bossTimer = 3.2;
+    room.bossX = -9.15;
+    room.bossZ = -0.8;
+    room.bossYaw = -Math.PI / 2;
+    room.bossWaypointIdx = 0;
+    room.bossScoldedIds.clear();
+    emitFx(room, {
+      kind: 'boss_warning',
+      x: -7.5,
+      y: 2.9,
+      z: -0.8,
+      bubbleSpeaker: 'সতর্কতা!',
+      bubbleText: 'বস আসছে! তাড়াতাড়ি ডেস্কে বসুন!',
+      bubbleTone: 'alert',
+    });
+  } else if (room.bossPhase === 'warning') {
+    room.bossTimer -= dt;
+    if (room.bossTimer <= 0) {
+      room.bossPhase = 'patrolling';
+      room.bossTimer = 15.0;
+    }
+  } else if (room.bossPhase === 'patrolling') {
+    room.bossTimer -= dt;
+    const route: readonly [number, number][] = [
+      [-5.4, -0.8],
+      [0.8, -0.8],
+      [5.4, -0.8],
+      [5.1, -1.6],
+      [-1.5, -0.6],
+      [-6.5, -0.8],
+    ];
+    const target = route[room.bossWaypointIdx % route.length];
+    const dx = target[0] - room.bossX;
+    const dz = target[1] - room.bossZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.25) {
+      room.bossWaypointIdx = (room.bossWaypointIdx + 1) % route.length;
+    } else {
+      const spd = 2.05;
+      room.bossX += (dx / dist) * spd * dt;
+      room.bossZ += (dz / dist) * spd * dt;
+      room.bossYaw = Math.atan2(-dx, -dz);
+    }
+
+    for (const cw of room.coworkers) {
+      if (room.bossScoldedIds.has(cw.id)) continue;
+      const bad =
+        cw.state === 'asleep' ||
+        cw.state === 'napping' ||
+        cw.state === 'roaming' ||
+        cw.state === 'walking_to_tea' ||
+        cw.state === 'brewing_tea' ||
+        cw.state === 'walking_back';
+      if (!bad) continue;
+      const catchDist = cw.state === 'brewing_tea' ? 5.6 : 4.55;
+      if (Math.hypot(cw.posX - room.bossX, cw.posZ - room.bossZ) <= catchDist) {
+        room.bossScoldedIds.add(cw.id);
+        const owner = cw.ownerPlayerId ? room.players.get(cw.ownerPlayerId) : undefined;
+        if (owner) {
+          owner.salaryTk = Math.max(0, owner.salaryTk - 500);
+          owner.finesCount += 1;
+        } else {
+          room.morale = Math.max(0, room.morale - 7);
+        }
+        if (cw.state === 'asleep' || cw.state === 'napping') {
+          cw.state = 'working';
+          cw.energy = Math.max(cw.energy, 42);
+        }
+        emitFx(room, {
+          kind: 'boss_scold',
+          coworkerId: cw.id,
+          x: cw.posX,
+          y: 2.35,
+          z: cw.posZ,
+          popupText: owner ? '-৫০০ টাকা (বস!)' : 'বসের বকা!',
+          popupColor: '#f87171',
+          bubbleSpeaker: 'বস (CEO)',
+          bubbleText: 'কী হচ্ছে এখানে? কালকে সকালে দেখা করবেন!',
+          bubbleTone: 'alert',
+        });
+      }
+    }
+
+    if (room.bossTimer <= 0) {
+      room.bossPhase = 'leaving';
+      room.bossTimer = 3.2;
+      if (room.bossScoldedIds.size === 0) {
+        room.teamScore += 100;
+        emitFx(room, {
+          kind: 'cheer',
+          x: room.bossX,
+          y: 2.5,
+          z: room.bossZ,
+          popupText: 'সেফ! +১০০',
+          popupColor: '#34d399',
+          bubbleSpeaker: 'বস (CEO)',
+          bubbleText: 'বাহ! সবাই মন দিয়ে কাজ করছে, দারুণ!',
+          bubbleTone: 'good',
+        });
+      }
+    }
+  } else if (room.bossPhase === 'leaving') {
+    room.bossTimer -= dt;
+    const dx = -9.15 - room.bossX;
+    const dz = -0.8 - room.bossZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 0.25 && room.bossTimer > 0) {
+      const spd = 2.8;
+      room.bossX += (dx / dist) * spd * dt;
+      room.bossZ += (dz / dist) * spd * dt;
+      room.bossYaw = Math.atan2(-dx, -dz);
+    } else {
+      room.bossPhase = 'none';
+      room.bossNextTriggerSec = room.elapsedSec + 68 + Math.random() * 20;
+      emitFx(room, { kind: 'boss_leave', x: -9.15, y: 2, z: -0.8 });
+    }
+  }
+
+  // ---- 3:00 AM Kacchi Biryani & Singara Delivery Treat ----
+  const avgEnergy =
+    room.coworkers.reduce((sum, c) => sum + c.energy, 0) / Math.max(1, room.coworkers.length);
+  const readyForBiryani =
+    room.elapsedSec >= room.deliveryNextTriggerSec ||
+    (room.deliveryNextTriggerSec === 119 && room.elapsedSec >= 110 && avgEnergy < 58);
+  if (!room.deliveryActive && room.bossPhase === 'none' && readyForBiryani) {
+    room.deliveryActive = true;
+    room.deliveryCollected = false;
+    room.deliveryTimeLeft = 28.0;
+    room.deliveryNextTriggerSec = room.elapsedSec + 92;
+    emitFx(room, {
+      kind: 'delivery_arrive',
+      x: DOOR_X,
+      y: 2.4,
+      z: DOOR_Z,
+      bubbleSpeaker: 'ডেলিভারি ভাই',
+      bubbleText: 'গরম কাচ্চি বিরিয়ানি ও সিঙ্গারা চলে এসেছে!',
+      bubbleTone: 'tea',
+    });
+  } else if (room.deliveryActive) {
+    room.deliveryTimeLeft -= dt;
+    if (room.deliveryTimeLeft <= 0) {
+      room.deliveryActive = false;
+      room.deliveryTimeLeft = 0;
+    }
+  }
+
   const moraleDrain = sleeping * 1.55 + alerts * 1.75;
   if (moraleDrain > 0) {
     room.morale = Math.max(0, room.morale - moraleDrain * dt);
@@ -1198,6 +1505,85 @@ async function startServer(): Promise<void> {
       playerCount: room.players.size,
       maxPlayers: MAX_PLAYERS_PER_ROOM,
     });
+  });
+
+  // Global High-Score Leaderboard API (supports offline sync on reconnect)
+  app.get('/api/leaderboard', (_req, res) => {
+    const entries = loadGlobalBoard()
+      .slice()
+      .sort((a, b) => b.score - a.score || b.leads - a.leads || b.salaryTk - a.salaryTk)
+      .slice(0, 25);
+    res.json({ entries });
+  });
+
+  app.post('/api/leaderboard', (req, res) => {
+    const ip = String(req.ip || req.socket.remoteAddress || 'anon');
+    const now = Date.now();
+    const bucket = lbPostRate.get(ip);
+    if (!bucket || now - bucket.startMs > 60_000) {
+      lbPostRate.set(ip, { count: 1, startMs: now });
+    } else if (bucket.count >= 12) {
+      res.status(429).json({ error: 'অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।' });
+      return;
+    } else {
+      bucket.count += 1;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const cleanName = sanitizeName(typeof body.name === 'string' ? body.name : 'ঢাকা হিরো').slice(0, 22);
+    const rawScore = Number(body.score);
+    const rawLeads = Number(body.leads);
+    const rawSalary = Number(body.salaryTk ?? 1000);
+    const rawStreak = Number(body.bestStreak ?? 0);
+
+    if (
+      !Number.isFinite(rawScore) ||
+      !Number.isFinite(rawLeads) ||
+      rawScore < 0 ||
+      rawScore > 500_000 ||
+      rawLeads < 0 ||
+      rawLeads > 50_000
+    ) {
+      res.status(400).json({ error: 'অবৈধ স্কোর ডেটা।' });
+      return;
+    }
+
+    const salaryTk = Number.isFinite(rawSalary) ? Math.round(clamp(rawSalary, 0, 200_000)) : 1000;
+    const bestStreak = Number.isFinite(rawStreak) ? Math.round(clamp(rawStreak, 0, 500)) : 0;
+    const shiftTime =
+      typeof body.shiftTime === 'string'
+        ? body.shiftTime.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24) || 'সন্ধ্যা ৭:০০'
+        : 'সন্ধ্যা ৭:০০';
+    const shiftCompleted = Boolean(body.shiftCompleted);
+    const rawClientId = typeof body.id === 'string' ? body.id.trim() : '';
+    const entryId =
+      /^[a-zA-Z0-9_-]{6,48}$/.test(rawClientId)
+        ? rawClientId
+        : `g-${now}-${crypto.randomBytes(3).toString('hex')}`;
+    const dateLabel =
+      typeof body.dateLabel === 'string' && body.dateLabel.trim().length > 0
+        ? body.dateLabel.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 18)
+        : new Date(now).toLocaleDateString('bn-BD', { month: 'short', day: 'numeric' });
+
+    const current = loadGlobalBoard();
+    // Idempotent deduplication for offline retry sync
+    const deduped = current.filter((r) => r.id !== entryId);
+    const nextRow: GlobalLeaderboardRow = {
+      id: entryId,
+      name: cleanName,
+      score: Math.round(rawScore),
+      leads: Math.round(rawLeads),
+      salaryTk,
+      bestStreak,
+      shiftTime,
+      shiftCompleted,
+      dateLabel,
+    };
+    const sorted = [...deduped, nextRow]
+      .sort((a, b) => b.score - a.score || b.leads - a.leads || b.salaryTk - a.salaryTk)
+      .slice(0, 25);
+    persistGlobalBoard(sorted);
+    res.status(201).json({ entry: nextRow, entries: sorted });
   });
 
   if (IS_PROD) {
@@ -1313,6 +1699,8 @@ async function startServer(): Promise<void> {
           windowStartMs: Date.now(),
           lastEmoteMs: 0,
           lastTaskActionMs: 0,
+          peerId: null,
+          isSpeaking: false,
         };
         coworkers[seatId].ownerPlayerId = playerId;
 
@@ -1341,6 +1729,18 @@ async function startServer(): Promise<void> {
           teamLeadDir: 1,
           teamLeadYaw: -Math.PI / 2,
           teamLeadPauseTimer: 0,
+          bossPhase: 'none',
+          bossX: -9.15,
+          bossZ: -0.8,
+          bossYaw: -Math.PI / 2,
+          bossTimer: 0,
+          bossNextTriggerSec: 100,
+          bossWaypointIdx: 0,
+          bossScoldedIds: new Set<number>(),
+          deliveryActive: false,
+          deliveryCollected: false,
+          deliveryTimeLeft: 0,
+          deliveryNextTriggerSec: 119,
           nextFxId: 1,
           lastActivityMs: Date.now(),
           players: new Map([[playerId, player]]),
@@ -1395,6 +1795,8 @@ async function startServer(): Promise<void> {
           windowStartMs: Date.now(),
           lastEmoteMs: 0,
           lastTaskActionMs: 0,
+          peerId: null,
+          isSpeaking: false,
         };
         room.players.set(playerId, player);
         room.coworkers[seatId].ownerPlayerId = playerId;
@@ -1646,6 +2048,59 @@ async function startServer(): Promise<void> {
           bubbleText: found.text,
           bubbleTone: found.tone,
         });
+        return;
+      }
+
+      if (msg.type === 'action:collect_delivery' && room.phase === 'playing') {
+        if (!room.deliveryActive || room.deliveryCollected) return;
+        const myCw = room.coworkers[player.coworkerId];
+        if (!myCw) return;
+        // Require player to physically be near the office entrance door
+        if (Math.hypot(myCw.posX - DOOR_X, myCw.posZ - DOOR_Z) > 3.85) return;
+        room.deliveryCollected = true;
+        room.deliveryActive = false;
+        room.deliveryTimeLeft = 0;
+        for (const cw of room.coworkers) {
+          cw.energy = 100;
+          cw.drowsyTimer = 0;
+          if (cw.state === 'asleep' || cw.state === 'drowsy') {
+            cw.state = 'working';
+          }
+        }
+        room.morale = Math.min(100, room.morale + 18);
+        awardPlayer(room, player, 120);
+        emitFx(room, {
+          kind: 'delivery_collect',
+          coworkerId: myCw.id,
+          x: DOOR_X,
+          y: 2.4,
+          z: DOOR_Z,
+          popupText: '১০০% এনার্জি! +১২০',
+          popupColor: '#34d399',
+          bubbleSpeaker: player.name,
+          bubbleText: 'বস, আজকে রাতটা জমে গেল!',
+          bubbleTone: 'good',
+        });
+        broadcast(room, { type: 'room:state', snapshot: buildSnapshot(room) });
+        return;
+      }
+
+      if (msg.type === 'voice:register') {
+        const cleanPeer = sanitizePeerId(msg.peerId);
+        if (player.peerId !== cleanPeer) {
+          player.peerId = cleanPeer;
+          if (!cleanPeer) player.isSpeaking = false;
+          broadcast(room, { type: 'room:state', snapshot: buildSnapshot(room) });
+        }
+        return;
+      }
+
+      if (msg.type === 'voice:speaking') {
+        const speaking = Boolean(msg.speaking);
+        if (player.isSpeaking !== speaking) {
+          player.isSpeaking = speaking;
+          broadcast(room, { type: 'room:state', snapshot: buildSnapshot(room) });
+        }
       }
     });
 

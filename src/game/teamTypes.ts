@@ -230,6 +230,8 @@ export function getSeatWorldCoords(profile: CoworkerProfile): { x: number; z: nu
   };
 }
 
+export const DOOR_WORLD_POS = { x: -8.15, z: -0.8 } as const;
+
 export function isAlertState(state: CoworkerState): boolean {
   return state === 'alert_locked' || state === 'alert_suspended' || state === 'alert_disabled';
 }
@@ -245,6 +247,7 @@ export interface CoworkerOverlayMarker {
   xPct: number;
   yPct: number;
   visible: boolean;
+  ownerPlayerId: string | null;
   ownerName: string | null;
   isSelf: boolean;
   isRemotePlayer: boolean;
@@ -314,8 +317,22 @@ export interface TeamHUDState {
   myCoworkerId: number | null;
   nearbyPrompt: {
     label: string;
-    tone: 'knock' | 'fix' | 'tea' | 'sit' | 'lead' | 'cheer';
+    tone: 'knock' | 'fix' | 'tea' | 'sit' | 'lead' | 'cheer' | 'delivery' | 'radio';
   } | null;
+  // Surprise CEO / Boss Entry ("বস আসছে!")
+  bossPhase: 'none' | 'warning' | 'patrolling' | 'leaving';
+  bossTimeLeft: number;
+  bossAlertBanner: string | null;
+  bossCaughtCount: number;
+  bossFineTotalTk: number;
+  // 3:00 AM Kacchi Biryani & Singara Delivery Treat
+  deliveryActive: boolean;
+  deliveryTimeLeft: number;
+  deliveryCollected: boolean;
+  deliveryBanner: string | null;
+  deliveryScreen: { xPct: number; yPct: number; visible: boolean };
+  // Offline Procedural Lofi Night Music Radio
+  lofiPlaying: boolean;
 }
 
 export const TEAM_DIALOGUES = {
@@ -363,4 +380,9 @@ export const TEAM_DIALOGUES = {
   hotRush: ['হট লিস্টিং রাশ! আজকে লিডের বন্যা!'],
   shadowban: ['সাবধান! শ্যাডোব্যান চলছে, আইডি লক রিস্ক বেশি!'],
   shiftDone: ['ভোর ৫:০০ বেজে গেছে, অফিস ছুটি!'],
+  bossWarning: ['সাবধান! বস অফিসে ঢুকছেন! তাড়াতাড়ি নিজের সিটে বসুন!'],
+  bossScold: ['কী হচ্ছে এখানে? কালকে সকালে দেখা করবেন!'],
+  bossGood: ['বাহ! সবাই মন দিয়ে কাজ করছে, দারুণ!'],
+  deliveryArrived: ['রাত ৩টার বিরিয়ানি ট্রিট চলে এসেছে! দরজায় গিয়ে খাবার রিসিভ করুন!'],
+  deliveryThanks: ['বস, আজকে রাতটা জমে গেল!'],
 } as const;

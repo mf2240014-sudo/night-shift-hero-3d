@@ -3,13 +3,17 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { ArcadeAudio } from './audio';
 import type { NetFxEvent, NetRoomSnapshot } from './multiplayerTypes';
 import {
+  buildCeoBossCharacter,
   buildCoworkerCharacter,
   buildCoworkerDeskStation,
+  buildDeliveryGuyCharacter,
   buildTeaCorner,
   buildTeamLeadCharacter,
   buildTeamOfficeRoom,
   createPlayerMonitorPack,
+  type CeoBossRig,
   type CoworkerRig,
+  type DeliveryGuyRig,
   type DeskStationRig,
   type PlayerMonitorPack,
   type TeaCornerRig,
@@ -18,6 +22,7 @@ import {
 } from './teamModels';
 import {
   COWORKER_PROFILES,
+  DOOR_WORLD_POS,
   getSeatWorldCoords,
   isAlertState,
   MARKETPLACE_TASK_TEMPLATES,
@@ -46,7 +51,8 @@ type PendingAction =
   | { kind: 'coworker'; coworkerId: number }
   | { kind: 'tea_corner' }
   | { kind: 'my_tea' }
-  | { kind: 'sit_own_desk' };
+  | { kind: 'sit_own_desk' }
+  | { kind: 'collect_delivery' };
 
 interface CoworkerActor {
   profile: CoworkerProfile;
@@ -122,6 +128,7 @@ export interface MultiplayerBridgeCallbacks {
   onNapStop: () => void;
   onTaskComplete: () => void;
   onTaskFail: () => void;
+  onCollectDelivery: () => void;
 }
 
 export interface TeamEngineCallbacks {
@@ -218,6 +225,8 @@ export class TeamOfficeEngine {
   private room: TeamOfficeRoomRefs;
   private teaCorner: TeaCornerRig;
   private teamLead: TeamLeadRig;
+  private ceoBoss: CeoBossRig;
+  private deliveryGuy: DeliveryGuyRig;
   private playerMonitors: PlayerMonitorPack;
   private actors: CoworkerActor[] = [];
   private hitboxes: THREE.Object3D[] = [];
@@ -262,6 +271,34 @@ export class TeamOfficeEngine {
   private guaranteedFirstTeaDone = false;
   private keyClickTimer = 0.25;
   private skyPhaseLabel = 'সন্ধ্যার আকাশ';
+
+  // Surprise CEO / Boss Entry ("বস আসছে!") state
+  private bossPhase: 'none' | 'warning' | 'patrolling' | 'leaving' = 'none';
+  private bossX = -9.15;
+  private bossZ = -0.8;
+  private bossYaw = -Math.PI / 2;
+  private bossNetX = -9.15;
+  private bossNetZ = -0.8;
+  private bossNetYaw = -Math.PI / 2;
+  private bossWalkCycle = 0;
+  private bossTimer = 0;
+  private bossNextTriggerSec = 100; // Random 1:30 AM – 3:30 AM (97.5s – 127.5s)
+  private bossWaypointIdx = 0;
+  private bossScoldedIds = new Set<number>();
+  private bossScoldAnimTimer = 0;
+  private bossAlertBanner: string | null = null;
+  private bossBannerTimer = 0;
+  private bossCaughtCount = 0;
+  private bossFineTotalTk = 0;
+
+  // 3:00 AM Kacchi Biryani & Singara Delivery Treat state
+  private deliveryActive = false;
+  private deliveryCollected = false;
+  private deliveryTimeLeft = 0;
+  private deliveryNextTriggerSec = 119; // ~3:00 AM (120s)
+  private deliveryBanner: string | null = null;
+  private deliveryBannerTimer = 0;
+  private doorOpenAngle = 0;
 
   // Interactive USA FB Marketplace Tasks on Player's Own 3D Monitor
   private activeTask: ActiveMarketplaceTask | null = null;
@@ -442,6 +479,24 @@ export class TeamOfficeEngine {
     this.teamLead.root.position.set(this.teamLeadX, 0, -0.95);
     this.teamLead.root.rotation.y = this.teamLeadYaw;
     this.scene.add(this.teamLead.root);
+
+    // Build Surprise 3D CEO / Boss Character ("বস আসছে!")
+    this.ceoBoss = buildCeoBossCharacter();
+    this.ceoBoss.root.position.set(-9.15, 0, -0.8);
+    this.scene.add(this.ceoBoss.root);
+
+    // Build 3:00 AM Kacchi Biryani & Singara Delivery Guy waiting at the entrance door
+    this.deliveryGuy = buildDeliveryGuyCharacter();
+    this.deliveryGuy.root.position.set(DOOR_WORLD_POS.x - 0.35, 0, DOOR_WORLD_POS.z);
+    this.deliveryGuy.root.rotation.y = -Math.PI / 2; // Facing +X into the office
+    this.scene.add(this.deliveryGuy.root);
+
+    // Register clickable door, delivery guy & shelf Lofi radio hitboxes
+    this.hitboxes.push(
+      this.room.lofiRadio.hitMesh,
+      this.deliveryGuy.hitMesh,
+      this.room.doorHitMesh,
+    );
 
     // Click-to-Walk Target Ring on office floor
     this.walkMarker = new THREE.Mesh(
@@ -703,6 +758,33 @@ export class TeamOfficeEngine {
     this.wasLocalMoving = false;
     this.skyPhaseLabel = 'সন্ধ্যার আকাশ';
 
+    // Reset CEO Boss & 3:00 AM Biryani Delivery schedules
+    // 1:30 AM = 97.5s, 3:00 AM = 120s, 3:30 AM = 127.5s
+    this.bossPhase = 'none';
+    this.bossX = -9.15;
+    this.bossZ = -0.8;
+    this.bossYaw = -Math.PI / 2;
+    this.bossTimer = 0;
+    this.bossNextTriggerSec = 97.5 + Math.random() * 11; // ~1:30 AM – 2:15 AM (cleanly before 3 AM Biryani!)
+    this.bossWaypointIdx = 0;
+    this.bossScoldedIds.clear();
+    this.bossScoldAnimTimer = 0;
+    this.bossAlertBanner = null;
+    this.bossBannerTimer = 0;
+    this.bossCaughtCount = 0;
+    this.bossFineTotalTk = 0;
+    this.ceoBoss.root.visible = false;
+
+    this.deliveryActive = false;
+    this.deliveryCollected = false;
+    this.deliveryTimeLeft = 0;
+    this.deliveryNextTriggerSec = 119; // ~3:00 AM
+    this.deliveryBanner = null;
+    this.deliveryBannerTimer = 0;
+    this.deliveryGuy.root.visible = false;
+    this.deliveryGuy.foodTray.visible = true;
+    this.doorOpenAngle = 0;
+
     const initialEnergies = [44, 78, 36, 86, 62, 54, 92];
     this.actors.forEach((a, i) => {
       const seat = getSeatWorldCoords(a.profile);
@@ -786,6 +868,15 @@ export class TeamOfficeEngine {
     this.pendingAction = null;
     this.walkMarker.visible = false;
     this.myCoworkerId = this.selectedCoworkerId;
+    this.bossPhase = 'none';
+    this.bossAlertBanner = null;
+    this.bossBannerTimer = 0;
+    this.ceoBoss.root.visible = false;
+    this.deliveryActive = false;
+    this.deliveryBanner = null;
+    this.deliveryBannerTimer = 0;
+    this.deliveryGuy.root.visible = false;
+    this.doorOpenAngle = 0;
 
     this.actors.forEach((a) => {
       const seat = getSeatWorldCoords(a.profile);
@@ -979,7 +1070,91 @@ export class TeamOfficeEngine {
   }
 
   public toggleMute(): boolean {
-    return this.audio.toggleMute();
+    const next = this.audio.toggleMute();
+    this.emitHUD(true);
+    return next;
+  }
+
+  public toggleLofi(): boolean {
+    const playing = this.audio.toggleLofi();
+    this.pushPopup(
+      playing ? '🎵 লো-ফাই চালু' : 'লো-ফাই বন্ধ',
+      playing ? '#22d3ee' : '#94a3b8',
+      -8.5,
+      3.1,
+      -5.05,
+    );
+    this.emitHUD(true);
+    return playing;
+  }
+
+  public interactDelivery(): void {
+    if (this.phase !== 'playing' || !this.deliveryActive || this.deliveryCollected) return;
+    this.audio.unlock();
+    const self = this.getSelfActor();
+    if (!self) return;
+    if (self.state === 'napping') this.stopSecretNap();
+    const dist = Math.hypot(self.posX - DOOR_WORLD_POS.x, self.posZ - DOOR_WORLD_POS.z);
+    if (dist <= 3.15) {
+      this.executeCollectDelivery();
+    } else {
+      this.startClickWalk(
+        DOOR_WORLD_POS.x + 0.55,
+        DOOR_WORLD_POS.z,
+        { kind: 'collect_delivery' },
+        true,
+      );
+      this.pushPopup('দরজায় যাচ্ছেন...', '#fbbf24', self.posX, 2.35, self.posZ);
+    }
+  }
+
+  private executeCollectDelivery(): void {
+    if (!this.deliveryActive || this.deliveryCollected) return;
+    if (this.networkMode) {
+      this.networkBridge?.onCollectDelivery();
+      return;
+    }
+    this.deliveryCollected = true;
+    this.deliveryActive = false;
+    this.deliveryTimeLeft = 0;
+    this.deliveryGuy.foodTray.visible = false;
+    this.deliveryGuy.root.visible = false;
+    this.deliveryBanner = 'বিরিয়ানি রিসিভড! সবার এনার্জি ১০০% পূর্ণ!';
+    this.deliveryBannerTimer = 4.2;
+
+    // Refill 100% energy for ALL 7 coworkers in the office!
+    this.actors.forEach((a) => {
+      a.energy = 100;
+      a.drowsyTimer = 0;
+      if (a.state === 'asleep' || a.state === 'drowsy') {
+        a.state = 'working';
+        a.wakeAnimTimer = 0.8;
+        a.desk.sleepSprites.forEach((s) => {
+          s.visible = false;
+        });
+        this.applyDeskMonitor(a, 'normal');
+      }
+      a.jumpBounce = 0.45;
+    });
+    this.sleepChoiceOpen = false;
+    this.morale = Math.min(100, this.morale + 18);
+    this.score += 120;
+    this.audio.playBiryaniFeast();
+    this.spawnBurst(DOOR_WORLD_POS.x, 1.7, DOOR_WORLD_POS.z, 0xfbbf24, 24);
+    this.spawnBurst(DOOR_WORLD_POS.x, 1.9, DOOR_WORLD_POS.z, 0x34d399, 18);
+
+    const self = this.getSelfActor();
+    this.pushPopup('১০০% এনার্জি! +১২০', '#34d399', DOOR_WORLD_POS.x + 0.4, 2.5, DOOR_WORLD_POS.z);
+    this.pushBubble(
+      self?.profile.name ?? 'টিম',
+      TEAM_DIALOGUES.deliveryThanks[0],
+      'good',
+      self ? self.posX : DOOR_WORLD_POS.x + 0.8,
+      2.65,
+      self ? self.posZ : DOOR_WORLD_POS.z,
+    );
+    this.redrawPlayerMonitors(true);
+    this.emitHUD(true);
   }
 
   public setNetworkMode(
@@ -1063,13 +1238,39 @@ export class TeamOfficeEngine {
     this.teamLeadNetX = snap.teamLeadX;
     this.teamLeadNetYaw = snap.teamLeadYaw;
 
+    // Sync authoritative Boss patrol & 3:00 AM Biryani Delivery state
+    this.bossPhase = snap.bossPhase ?? 'none';
+    this.bossNetX = snap.bossX ?? -9.15;
+    this.bossNetZ = snap.bossZ ?? -0.8;
+    this.bossNetYaw = snap.bossYaw ?? -Math.PI / 2;
+    this.bossTimer = snap.bossTimeLeft ?? 0;
+    if (this.bossPhase === 'none') {
+      this.ceoBoss.root.visible = false;
+      if (this.bossBannerTimer <= 0) this.bossAlertBanner = null;
+    } else if (this.bossPhase === 'warning' || this.bossPhase === 'patrolling') {
+      if (this.bossBannerTimer <= 0) {
+        this.bossAlertBanner = TEAM_DIALOGUES.bossWarning[0];
+      }
+    }
+
+    this.deliveryActive = Boolean(snap.deliveryActive);
+    this.deliveryTimeLeft = snap.deliveryTimeLeft ?? 0;
+    this.deliveryCollected = Boolean(snap.deliveryCollected);
+    this.deliveryGuy.root.visible = this.deliveryActive && !this.deliveryCollected;
+    this.deliveryGuy.foodTray.visible = this.deliveryActive && !this.deliveryCollected;
+    if (this.deliveryActive && !this.deliveryCollected && this.deliveryBannerTimer <= 0) {
+      this.deliveryBanner = TEAM_DIALOGUES.deliveryArrived[0];
+    } else if (!this.deliveryActive && this.deliveryBannerTimer <= 0) {
+      this.deliveryBanner = null;
+    }
+
     const me = snap.players.find((p) => p.id === this.myPlayerId);
     this.myCoworkerId = me ? me.coworkerId : null;
     if (me) {
       this.myLeads = me.leads;
       this.salaryTk = me.salaryTk;
       this.finesCount = me.finesCount;
-      this.finesTotalTk = me.finesCount * 200;
+      this.finesTotalTk = Math.max(this.finesTotalTk, me.finesCount * 200);
     }
 
     const justStarted = prevPhase !== 'playing' && this.phase === 'playing';
@@ -1268,6 +1469,52 @@ export class TeamOfficeEngine {
       case 'task_fail':
         this.audio.playAlertPop();
         this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.22);
+        break;
+      case 'boss_warning':
+        this.audio.playBossAlert();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.35);
+        this.bossAlertBanner = TEAM_DIALOGUES.bossWarning[0];
+        this.bossBannerTimer = 4.5;
+        this.bossX = -9.15;
+        this.bossZ = -0.8;
+        break;
+      case 'boss_scold':
+        this.audio.playBossScold();
+        this.bossScoldAnimTimer = 1.4;
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.72);
+        this.spawnBurst(fx.x, 1.95, fx.z, 0xef4444, 26);
+        if (actor) {
+          actor.wakeAnimTimer = 1.3;
+          actor.jumpBounce = 0.62;
+        }
+        if (fx.coworkerId === this.myCoworkerId) {
+          this.bossCaughtCount += 1;
+          this.bossFineTotalTk += 500;
+          this.finesTotalTk += 500;
+          this.bossAlertBanner = 'বস ধরে ফেলেছেন! শিফট বোনাস থেকে ৫০০ টাকা কাটা গেছে!';
+          this.bossBannerTimer = 5.0;
+        }
+        break;
+      case 'boss_leave':
+        this.bossAlertBanner = null;
+        this.bossBannerTimer = 0;
+        break;
+      case 'delivery_arrive':
+        this.audio.playDeliveryBell();
+        this.deliveryBanner = TEAM_DIALOGUES.deliveryArrived[0];
+        this.deliveryBannerTimer = 0;
+        this.spawnBurst(DOOR_WORLD_POS.x, 1.8, DOOR_WORLD_POS.z, 0xfbbf24, 16);
+        break;
+      case 'delivery_collect':
+        this.audio.playBiryaniFeast();
+        this.spawnBurst(DOOR_WORLD_POS.x, 1.8, DOOR_WORLD_POS.z, 0xfbbf24, 24);
+        this.spawnBurst(DOOR_WORLD_POS.x, 1.9, DOOR_WORLD_POS.z, 0x34d399, 18);
+        this.deliveryBanner = 'বিরিয়ানি রিসিভড! সবার এনার্জি ১০০% পূর্ণ!';
+        this.deliveryBannerTimer = 4.2;
+        this.sleepChoiceOpen = false;
+        this.actors.forEach((a) => {
+          a.jumpBounce = 0.45;
+        });
         break;
       case 'gameover':
         this.audio.playGameOver();
@@ -1559,8 +1806,12 @@ export class TeamOfficeEngine {
       return;
     }
 
-    // 3. Check closest urgent coworker within physical reach
+    // 3. Check closest urgent coworker, Biryani delivery door, Tea Corner, or own desk
     const best = this.findBestNearbyTarget(self);
+    if (best?.kind === 'delivery') {
+      this.executeCollectDelivery();
+      return;
+    }
     if (best?.kind === 'coworker') {
       const target = this.actors[best.coworkerId];
       if (target) this.executeCoworkerAction(target);
@@ -1584,10 +1835,10 @@ export class TeamOfficeEngine {
   private findBestNearbyTarget(
     self: CoworkerActor,
   ): {
-    kind: 'coworker' | 'tea_corner' | 'sit_own_desk';
+    kind: 'coworker' | 'tea_corner' | 'sit_own_desk' | 'delivery';
     coworkerId: number;
     label: string;
-    tone: 'knock' | 'fix' | 'tea' | 'sit' | 'lead' | 'cheer';
+    tone: 'knock' | 'fix' | 'tea' | 'sit' | 'lead' | 'cheer' | 'delivery' | 'radio';
   } | null {
     if (self.state === 'napping') {
       return { kind: 'coworker', coworkerId: self.profile.id, label: 'দ্রুত উঠে পড়ুন', tone: 'knock' };
@@ -1691,6 +1942,19 @@ export class TeamOfficeEngine {
         coworkerId: chosen.coworkerId,
         label: chosen.label,
         tone: chosen.tone,
+      };
+    }
+
+    if (
+      this.deliveryActive &&
+      !this.deliveryCollected &&
+      Math.hypot(self.posX - DOOR_WORLD_POS.x, self.posZ - DOOR_WORLD_POS.z) <= 3.15
+    ) {
+      return {
+        kind: 'delivery',
+        coworkerId: self.profile.id,
+        label: 'বিরিয়ানি ও সিঙ্গারা রিসিভ করুন!',
+        tone: 'delivery',
       };
     }
 
@@ -2008,9 +2272,28 @@ export class TeamOfficeEngine {
 
     this.updateNdcFromEvent(e);
     this.raycaster.setFromCamera(_ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.hitboxes, false);
+    const hits = this.raycaster
+      .intersectObjects(this.hitboxes, false)
+      .filter(
+        (h) =>
+          (h.object.userData.interactKind !== 'door' &&
+            h.object.userData.interactKind !== 'delivery') ||
+          (this.deliveryActive && !this.deliveryCollected),
+      );
     if (hits.length > 0) {
       const ud = hits[0].object.userData;
+      if (ud.interactKind === 'radio') {
+        this.hoveredDeskId = null;
+        this.teaCornerHovered = false;
+        this.renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
+      if ((ud.interactKind === 'delivery' || ud.interactKind === 'door') && this.deliveryActive && !this.deliveryCollected) {
+        this.hoveredDeskId = null;
+        this.teaCornerHovered = false;
+        this.renderer.domElement.style.cursor = 'pointer';
+        return;
+      }
       if (ud.hitType === 'tea_corner') {
         this.teaCornerHovered = true;
         this.hoveredDeskId = null;
@@ -2055,11 +2338,26 @@ export class TeamOfficeEngine {
     this.raycaster.setFromCamera(_ndc, this.camera);
 
     // 1. Check interactive desks, moving coworkers & Cha Station first
-    const hits = this.raycaster.intersectObjects(this.hitboxes, false);
+    const hits = this.raycaster
+      .intersectObjects(this.hitboxes, false)
+      .filter(
+        (h) =>
+          (h.object.userData.interactKind !== 'door' &&
+            h.object.userData.interactKind !== 'delivery') ||
+          (this.deliveryActive && !this.deliveryCollected),
+      );
     if (hits.length > 0) {
       const charHit = hits.find((h) => h.object.userData.hitType === 'coworker');
       const chosen = charHit ?? hits[0];
       const ud = chosen.object.userData;
+      if (ud.interactKind === 'radio') {
+        this.toggleLofi();
+        return;
+      }
+      if ((ud.interactKind === 'delivery' || ud.interactKind === 'door') && this.deliveryActive && !this.deliveryCollected) {
+        this.interactDelivery();
+        return;
+      }
       if (ud.hitType === 'tea_corner') {
         this.interactTeaCorner();
         return;
@@ -2591,6 +2889,314 @@ export class TeamOfficeEngine {
     }
   }
 
+  /** Animates the 3D CEO Boss patrol, 3:00 AM Biryani Delivery Guy, entrance door, and Lofi radio */
+  private updateSpecialEventsAndProps(dt: number): void {
+    // 1. Decay transient event banners
+    if (this.bossBannerTimer > 0) {
+      this.bossBannerTimer -= dt;
+      if (this.bossBannerTimer <= 0 && (this.bossPhase === 'none' || this.bossPhase === 'leaving')) {
+        this.bossAlertBanner = null;
+      }
+    }
+    if (this.deliveryBannerTimer > 0) {
+      this.deliveryBannerTimer -= dt;
+      if (this.deliveryBannerTimer <= 0 && !this.deliveryActive) {
+        this.deliveryBanner = null;
+      }
+    }
+    if (this.bossScoldAnimTimer > 0) {
+      this.bossScoldAnimTimer = Math.max(0, this.bossScoldAnimTimer - dt);
+    }
+
+    // 2. Single-player scheduling & simulation for Surprise CEO Boss Entry & 3:00 AM Biryani Treat
+    if (!this.networkMode && this.phase === 'playing') {
+      // Trigger Surprise CEO/Boss Entry around 1:30 AM – 3:30 AM (97.5s – 127.5s)
+      if (
+        this.bossPhase === 'none' &&
+        !this.deliveryActive &&
+        this.elapsedSec >= this.bossNextTriggerSec
+      ) {
+        this.bossPhase = 'warning';
+        this.bossTimer = 3.2; // 3.2s head-start to scramble back to seat!
+        this.bossX = -9.15;
+        this.bossZ = -0.8;
+        this.bossYaw = -Math.PI / 2;
+        this.bossWaypointIdx = 0;
+        this.bossScoldedIds.clear();
+        this.bossAlertBanner = TEAM_DIALOGUES.bossWarning[0];
+        this.bossBannerTimer = 0;
+        this.audio.playBossAlert();
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.35);
+        this.pushBubble(
+          'সতর্কতা!',
+          'বস আসছে! তাড়াতাড়ি ডেস্কে বসুন!',
+          'alert',
+          -7.5,
+          3.1,
+          -0.8,
+        );
+      }
+
+      if (this.bossPhase === 'warning') {
+        this.bossTimer -= dt;
+        if (this.bossTimer <= 0) {
+          this.bossPhase = 'patrolling';
+          this.bossTimer = 15.0; // Patrols for 15 seconds!
+          this.bossAlertBanner = 'বস অফিসে ঘুরছেন! নিজের ডেস্কে বসে কাজ করুন!';
+          this.ceoBoss.root.visible = true;
+        }
+      } else if (this.bossPhase === 'patrolling') {
+        this.bossTimer -= dt;
+        const route: readonly [number, number][] = [
+          [-5.4, -0.8],
+          [0.8, -0.8],
+          [5.4, -0.8],
+          [5.1, -1.6],
+          [-1.5, -0.6],
+          [-6.5, -0.8],
+        ];
+        const target = route[this.bossWaypointIdx % route.length];
+        const dx = target[0] - this.bossX;
+        const dz = target[1] - this.bossZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 0.25) {
+          this.bossWaypointIdx = (this.bossWaypointIdx + 1) % route.length;
+        } else if (this.bossScoldAnimTimer <= 0.3) {
+          const spd = 2.05;
+          this.bossX += (dx / dist) * spd * dt;
+          this.bossZ += (dz / dist) * spd * dt;
+          this.bossYaw = dampAngle(this.bossYaw, Math.atan2(-dx, -dz), 8, dt);
+          this.bossWalkCycle += dt * spd * 3.1;
+        }
+
+        // Inspect coworkers: sleeping, napping, away from desk (roaming), or at/walking to Cha Station!
+        for (const a of this.actors) {
+          if (this.bossScoldedIds.has(a.profile.id)) continue;
+          const badState =
+            a.state === 'asleep' ||
+            a.state === 'napping' ||
+            a.state === 'roaming' ||
+            a.state === 'walking_to_tea' ||
+            a.state === 'brewing_tea' ||
+            a.state === 'walking_back';
+          if (!badState) continue;
+          const d = Math.hypot(a.posX - this.bossX, a.posZ - this.bossZ);
+          const isSelf = a.profile.id === this.myCoworkerId;
+          // Boss spots offenders within 4.7m (or 5.8m at the Cha Station once Boss passes center)
+          const catchDist = a.state === 'brewing_tea' ? 5.6 : 4.55;
+          if (d <= catchDist) {
+            this.bossScoldedIds.add(a.profile.id);
+            this.bossScoldAnimTimer = 1.45;
+            this.bossYaw = Math.atan2(-(a.posX - this.bossX), -(a.posZ - this.bossZ));
+            this.audio.playBossScold();
+            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.65);
+            this.spawnBurst(a.posX, 1.95, a.posZ, 0xef4444, 24);
+            a.wakeAnimTimer = 1.3;
+            a.jumpBounce = 0.6;
+
+            this.pushBubble(
+              'বস (CEO)',
+              TEAM_DIALOGUES.bossScold[0],
+              'alert',
+              this.bossX,
+              2.85,
+              this.bossZ,
+            );
+
+            if (isSelf) {
+              this.salaryTk = Math.max(0, this.salaryTk - 500);
+              this.bossCaughtCount += 1;
+              this.bossFineTotalTk += 500;
+              this.finesCount += 1;
+              this.finesTotalTk += 500;
+              this.sleepChoiceOpen = false;
+              if (a.state === 'napping' || a.state === 'asleep') {
+                a.state = 'working';
+                a.energy = Math.max(a.energy, 36);
+              }
+              this.bossAlertBanner = 'বস ধরে ফেলেছেন! শিফট বোনাস থেকে ৫০০ টাকা কাটা গেছে!';
+              this.bossBannerTimer = 5.0;
+              this.pushPopup('-৫০০ টাকা (বস!)', '#f87171', a.posX, 2.55, a.posZ);
+              this.redrawPlayerMonitors(true);
+            } else {
+              this.morale = Math.max(0, this.morale - 8);
+              if (a.state === 'asleep') {
+                a.state = 'working';
+                a.energy = Math.max(a.energy, 50);
+                a.desk.sleepSprites.forEach((s) => {
+                  s.visible = false;
+                });
+                this.applyDeskMonitor(a, 'normal');
+              }
+              this.pushPopup('বসের বকা! -৮ মনোবল', '#fb7185', a.posX, 2.45, a.posZ);
+            }
+          }
+        }
+
+        if (this.bossTimer <= 0) {
+          this.bossPhase = 'leaving';
+          this.bossTimer = 3.2;
+          if (!this.bossScoldedIds.has(this.myCoworkerId ?? -1)) {
+            this.score += 100;
+            this.pushBubble('বস (CEO)', TEAM_DIALOGUES.bossGood[0], 'good', this.bossX, 2.8, this.bossZ);
+            this.pushPopup('সেফ! +১০০ বোনাস', '#34d399', this.bossX, 2.4, this.bossZ);
+          }
+        }
+      } else if (this.bossPhase === 'leaving') {
+        this.bossTimer -= dt;
+        const dx = -9.15 - this.bossX;
+        const dz = -0.8 - this.bossZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.25 && this.bossTimer > 0) {
+          const spd = 2.8;
+          this.bossX += (dx / dist) * spd * dt;
+          this.bossZ += (dz / dist) * spd * dt;
+          this.bossYaw = dampAngle(this.bossYaw, Math.atan2(-dx, -dz), 10, dt);
+          this.bossWalkCycle += dt * spd * 3.1;
+        } else {
+          this.bossPhase = 'none';
+          this.ceoBoss.root.visible = false;
+          if (this.bossBannerTimer <= 0) this.bossAlertBanner = null;
+          // Schedule next surprise visit in overtime
+          this.bossNextTriggerSec = this.elapsedSec + 68 + Math.random() * 20;
+        }
+      }
+
+      // Trigger 3:00 AM Kacchi Biryani & Singara Delivery Treat (~119s, or slightly earlier if team energy is low)
+      const avgEnergy =
+        this.actors.reduce((sum, a) => sum + a.energy, 0) / Math.max(1, this.actors.length);
+      const readyForBiryani =
+        this.elapsedSec >= this.deliveryNextTriggerSec ||
+        (this.deliveryNextTriggerSec === 119 && this.elapsedSec >= 110 && avgEnergy < 58);
+      if (!this.deliveryActive && this.bossPhase === 'none' && readyForBiryani) {
+        this.deliveryActive = true;
+        this.deliveryCollected = false;
+        this.deliveryTimeLeft = 28.0;
+        this.deliveryNextTriggerSec = this.elapsedSec + 92; // Can return in overtime
+        this.deliveryBanner = TEAM_DIALOGUES.deliveryArrived[0];
+        this.deliveryBannerTimer = 0;
+        this.deliveryGuy.root.visible = true;
+        this.deliveryGuy.foodTray.visible = true;
+        this.audio.playDeliveryBell();
+        this.spawnBurst(DOOR_WORLD_POS.x, 1.8, DOOR_WORLD_POS.z, 0xfbbf24, 16);
+        this.pushBubble(
+          'ডেলিভারি ভাই',
+          'গরম কাচ্চি বিরিয়ানি ও সিঙ্গারা চলে এসেছে!',
+          'tea',
+          DOOR_WORLD_POS.x + 0.3,
+          2.6,
+          DOOR_WORLD_POS.z,
+        );
+      }
+
+      if (this.deliveryActive) {
+        this.deliveryTimeLeft -= dt;
+        if (this.deliveryTimeLeft <= 0) {
+          this.deliveryActive = false;
+          this.deliveryGuy.root.visible = false;
+          this.deliveryBanner = null;
+        }
+      }
+    } else if (this.networkMode) {
+      // Smoothly interpolate authoritative CEO Boss in multiplayer
+      const prevX = this.bossX;
+      const prevZ = this.bossZ;
+      this.bossX = THREE.MathUtils.damp(this.bossX, this.bossNetX, 10, dt);
+      this.bossZ = THREE.MathUtils.damp(this.bossZ, this.bossNetZ, 10, dt);
+      this.bossYaw = dampAngle(this.bossYaw, this.bossNetYaw, 10, dt);
+      const moved = Math.hypot(this.bossX - prevX, this.bossZ - prevZ);
+      if (moved > 0.002) this.bossWalkCycle += Math.max(moved * 3.1, dt * 4.2);
+      this.ceoBoss.root.visible =
+        this.bossPhase === 'patrolling' || this.bossPhase === 'leaving';
+    }
+
+    // 3. Animate 3D CEO Boss rig
+    if (this.ceoBoss.root.visible) {
+      const b = this.ceoBoss;
+      const scolding = this.bossScoldAnimTimer > 0;
+      const bob = scolding ? 0 : Math.abs(Math.sin(this.bossWalkCycle)) * 0.07;
+      b.root.position.set(this.bossX, bob, this.bossZ);
+      b.root.rotation.y = this.bossYaw;
+      const sw = scolding ? 0 : Math.sin(this.bossWalkCycle) * 0.62;
+      b.leftLeg.rotation.x = THREE.MathUtils.damp(b.leftLeg.rotation.x, sw, 12, dt);
+      b.rightLeg.rotation.x = THREE.MathUtils.damp(b.rightLeg.rotation.x, -sw, 12, dt);
+      b.leftArm.rotation.x = THREE.MathUtils.damp(b.leftArm.rotation.x, -sw * 0.32, 12, dt);
+      b.rightArm.rotation.x = scolding
+        ? 1.55 + Math.sin(this.animTime * 18) * 0.28
+        : THREE.MathUtils.damp(b.rightArm.rotation.x, sw * 0.55, 12, dt);
+      b.headGroup.rotation.y = scolding
+        ? Math.sin(this.animTime * 12) * 0.16
+        : Math.sin(this.animTime * 2.1) * 0.72;
+      b.alertRingMat.opacity = 0.36 + Math.abs(Math.sin(this.animTime * 5.2)) * 0.34;
+    }
+
+    // 4. Animate 3D Biryani Delivery Guy & rising hot Kacchi steam puffs
+    if (this.deliveryGuy.root.visible) {
+      const dg = this.deliveryGuy;
+      dg.root.position.y = Math.sin(this.animTime * 3.2) * 0.03;
+      dg.headGroup.rotation.y = Math.sin(this.animTime * 1.9) * 0.32;
+      dg.foodTray.position.y = 1.08 + Math.sin(this.animTime * 3.2) * 0.02;
+      dg.pickupRingMat.opacity = 0.38 + Math.abs(Math.sin(this.animTime * 4.0)) * 0.34;
+      dg.steamMeshes.forEach((puff, i) => {
+        const phase = (this.animTime * 0.9 + i * 0.25) % 1;
+        puff.position.y = 0.48 + phase * 0.65;
+        puff.position.x = (i - 1.5) * 0.1 + Math.sin(this.animTime * 2.4 + i) * 0.05;
+        const sc = 0.65 + phase * 0.85;
+        puff.scale.setScalar(sc);
+        const mat = puff.material as THREE.MeshBasicMaterial;
+        mat.opacity = (1 - phase) * 0.55;
+      });
+    }
+
+    // 5. Smooth hinged Entrance Door swing & glowing status transom color
+    const wantDoorOpen =
+      this.bossPhase === 'warning' ||
+      this.bossPhase === 'leaving' ||
+      (this.deliveryActive && !this.deliveryCollected) ||
+      (this.bossPhase === 'patrolling' && this.bossX < -7.0);
+    const targetDoorAngle = wantDoorOpen ? -1.18 : 0;
+    this.doorOpenAngle = THREE.MathUtils.damp(this.doorOpenAngle, targetDoorAngle, 6, dt);
+    this.room.doorPivot.rotation.y = this.doorOpenAngle;
+
+    if (this.bossPhase === 'warning' || this.bossPhase === 'patrolling') {
+      const flash = Math.sin(this.animTime * 12) > 0;
+      this.room.doorStripMat.color.setHex(flash ? 0xef4444 : 0xfca5a5);
+    } else if (this.deliveryActive && !this.deliveryCollected) {
+      const pulse = Math.sin(this.animTime * 5) > 0;
+      this.room.doorStripMat.color.setHex(pulse ? 0x34d399 : 0xfbbf24);
+    } else {
+      this.room.doorStripMat.color.setHex(0x22d3ee);
+    }
+
+    // 6. Animate 3D Shelf Lofi Night Music Radio equalizer bars & woofers (74 BPM)
+    const lofiOn = this.audio.isLofiEnabled() && !this.audio.isMuted();
+    const radio = this.room.lofiRadio;
+    if (lofiOn) {
+      radio.dialMat.color.setHex(0xfbbf24);
+      radio.ledMat.color.setHex(0x34d399);
+      const beat = (this.animTime * (74 / 60)) % 1;
+      const thump = beat < 0.18 ? 1 + (1 - beat / 0.18) * 0.16 : 1;
+      radio.woofers.forEach((w) => {
+        w.scale.set(thump, 1, thump);
+      });
+      radio.eqBars.forEach((bar, i) => {
+        const h =
+          0.25 +
+          Math.abs(Math.sin(this.animTime * (4.2 + i * 1.15) + i * 1.3)) * 0.78 * thump;
+        bar.scale.y = Math.min(1.15, h);
+        bar.position.y = -0.17 + (0.18 * bar.scale.y) / 2;
+      });
+    } else {
+      radio.dialMat.color.setHex(0x334155);
+      radio.ledMat.color.setHex(0x475569);
+      radio.woofers.forEach((w) => w.scale.set(1, 1, 1));
+      radio.eqBars.forEach((bar) => {
+        bar.scale.y = 0.14;
+        bar.position.y = -0.155;
+      });
+    }
+  }
+
   /** Periodic interactive USA FB Marketplace tasks on player's own monitor (works in Solo & Multiplayer!) */
   private updateMarketplaceTasks(dt: number): void {
     if (this.lastTaskFlash) {
@@ -2970,6 +3576,8 @@ export class TeamOfficeEngine {
               this.sendSelfToTea();
             } else if (act.kind === 'sit_own_desk') {
               this.executeSitOwnDesk();
+            } else if (act.kind === 'collect_delivery') {
+              this.executeCollectDelivery();
             }
           }
         }
@@ -3540,8 +4148,9 @@ export class TeamOfficeEngine {
     // Smooth Evening Dusk -> Starry Night -> Soft Early Dawn Sky & Lighting
     this.updateSkyAndLighting(dt);
 
-    // Patrolling 3D Team Lead along center aisle
+    // Patrolling 3D Team Lead along center aisle + CEO Boss / Biryani Delivery / Lofi Radio
     this.updateTeamLeadPatrol(dt);
+    this.updateSpecialEventsAndProps(dt);
 
     // ---- MULTIPLAYER MIRROR & DIRECT LOCAL CONTROL ----
     if (this.networkMode) {
@@ -4025,6 +4634,7 @@ export class TeamOfficeEngine {
         xPct: p.xPct,
         yPct: p.yPct,
         visible: p.visible,
+        ownerPlayerId: this.networkMode ? a.ownerPlayerId : null,
         ownerName: this.networkMode ? a.ownerName : null,
         isSelf,
         isRemotePlayer,
@@ -4095,6 +4705,17 @@ export class TeamOfficeEngine {
       isMultiplayer: this.networkMode,
       myCoworkerId: this.myCoworkerId,
       nearbyPrompt: near ? { label: near.label, tone: near.tone } : null,
+      bossPhase: this.bossPhase,
+      bossTimeLeft: Math.max(0, this.bossTimer),
+      bossAlertBanner: this.bossAlertBanner,
+      bossCaughtCount: this.bossCaughtCount,
+      bossFineTotalTk: this.bossFineTotalTk,
+      deliveryActive: this.deliveryActive && !this.deliveryCollected,
+      deliveryTimeLeft: Math.max(0, this.deliveryTimeLeft),
+      deliveryCollected: this.deliveryCollected,
+      deliveryBanner: this.deliveryBanner,
+      deliveryScreen: this.projectToPct(DOOR_WORLD_POS.x - 0.1, 2.35, DOOR_WORLD_POS.z),
+      lofiPlaying: this.audio.isLofiEnabled() && !this.audio.isMuted(),
     });
   }
 

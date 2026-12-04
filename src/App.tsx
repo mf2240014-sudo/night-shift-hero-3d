@@ -1,5 +1,5 @@
 import { Analytics } from '@vercel/analytics/react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
 import {
   GameOverModal,
@@ -11,13 +11,18 @@ import {
   TitleOverlay,
   type LaunchTab,
 } from './components/Overlays';
+import { OfflineIndicator } from './components/PWABanner';
 import { TeamHUD } from './components/TeamHUD';
 import { NightShiftEngine } from './game/engine';
 import {
+  fetchGlobalLeaderboard,
   getBestScore,
+  loadCachedGlobalLeaderboard,
   loadLeaderboard,
+  loadPendingSyncScores,
   loadSavedPlayerName,
   saveLeaderboardScore,
+  syncPendingScoresToGlobal,
 } from './game/leaderboard';
 import { MultiplayerClient, type ConnectionStatus } from './game/multiplayerClient';
 import type { NetRoomPhase, NetRoomSnapshot } from './game/multiplayerTypes';
@@ -36,6 +41,8 @@ import type {
   ScorePopupEvent,
   SpeechBubbleEvent,
 } from './game/types';
+import { MultiplayerVoiceChat, type VoiceStatus } from './game/voiceChat';
+import { useOnlineStatus } from './hooks/usePWA';
 
 const INITIAL_LANE_HUD: GameHUDState = {
   phase: 'title',
@@ -108,6 +115,17 @@ const INITIAL_TEAM_HUD: TeamHUDState = {
   isMultiplayer: false,
   myCoworkerId: null,
   nearbyPrompt: null,
+  bossPhase: 'none',
+  bossTimeLeft: 0,
+  bossAlertBanner: null,
+  bossCaughtCount: 0,
+  bossFineTotalTk: 0,
+  deliveryActive: false,
+  deliveryTimeLeft: 0,
+  deliveryCollected: false,
+  deliveryBanner: null,
+  deliveryScreen: { xPct: 12, yPct: 50, visible: false },
+  lofiPlaying: false,
 };
 
 function readInitialRoomCode(): string {
@@ -129,6 +147,7 @@ export default function App() {
   const laneEngineRef = useRef<NightShiftEngine | null>(null);
   const teamEngineRef = useRef<TeamOfficeEngine | null>(null);
   const mpClientRef = useRef<MultiplayerClient | null>(null);
+  const voiceRef = useRef<MultiplayerVoiceChat | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const pressedKeysRef = useRef<Set<string>>(new Set());
   const prevRoomPhaseRef = useRef<NetRoomPhase | null>(null);
@@ -142,6 +161,8 @@ export default function App() {
   const selectedCoworkerIdRef = useRef<number>(5);
   const myStateRef = useRef<TeamHUDState['myState']>('working');
 
+  const isOnline = useOnlineStatus();
+
   const [launchTab, setLaunchTab] = useState<LaunchTab>(() =>
     initialInviteCode.current ? 'multi' : 'solo',
   );
@@ -150,11 +171,19 @@ export default function App() {
   const [teamHud, setTeamHud] = useState<TeamHUDState>(INITIAL_TEAM_HUD);
   const [cameraPreset, setCameraPreset] = useState<TeamCameraPreset>('overview');
   const [muted, setMuted] = useState(false);
+  const [lofiPlaying, setLofiPlaying] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [activeModal, setActiveModal] = useState<ModalKind>(() =>
     initialInviteCode.current ? 'mp_join' : 'none',
   );
-  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
+  const [localBoard, setLocalBoard] = useState<LeaderboardEntry[]>(() => loadLeaderboard());
+  const [globalBoard, setGlobalBoard] = useState<LeaderboardEntry[]>(() =>
+    loadCachedGlobalLeaderboard(),
+  );
+  const [loadingGlobal, setLoadingGlobal] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(
+    () => loadPendingSyncScores().length,
+  );
   const [savedName, setSavedName] = useState<string>(() => loadSavedPlayerName());
   const [scoreSaved, setScoreSaved] = useState(false);
 
@@ -163,6 +192,13 @@ export default function App() {
   const [mpError, setMpError] = useState<string | null>(null);
   const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
   const [roomSnapshot, setRoomSnapshot] = useState<NetRoomSnapshot | null>(null);
+
+  // Real-time PeerJS WebRTC multiplayer voice chat state
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>('off');
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [localSpeaking, setLocalSpeaking] = useState(false);
+  const [remoteSpeakingIds, setRemoteSpeakingIds] = useState<Set<string>>(() => new Set());
 
   const [laneBubbles, setLaneBubbles] = useState<SpeechBubbleEvent[]>([]);
   const [lanePopups, setLanePopups] = useState<ScorePopupEvent[]>([]);
@@ -230,6 +266,9 @@ export default function App() {
             onTaskFail: () => {
               client.send({ type: 'action:task_fail' });
             },
+            onCollectDelivery: () => {
+              client.send({ type: 'action:collect_delivery' });
+            },
           });
           eng.applyNetworkSnapshot(snapshot);
         }
@@ -266,6 +305,86 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [mpError, activeModal]);
 
+  // Auto-dismiss transient voice chat error toasts after 4.5s
+  useEffect(() => {
+    if (!voiceError) return;
+    const t = window.setTimeout(() => setVoiceError(null), 4500);
+    return () => window.clearTimeout(t);
+  }, [voiceError]);
+
+  // Initialize PeerJS WebRTC multiplayer voice chat controller once
+  useEffect(() => {
+    const voice = new MultiplayerVoiceChat({
+      onStatus: (status, errMsg) => {
+        setVoiceStatus(status);
+        if (errMsg) setVoiceError(errMsg);
+      },
+      onPeerReady: (peerId) => {
+        if (peerId) {
+          mpClientRef.current?.send({ type: 'voice:register', peerId });
+        }
+      },
+      onLocalSpeaking: (speaking) => {
+        setLocalSpeaking(speaking);
+        mpClientRef.current?.send({ type: 'voice:speaking', speaking });
+      },
+      onRemoteSpeaking: (playerId, speaking) => {
+        setRemoteSpeakingIds((prev) => {
+          const has = prev.has(playerId);
+          if (has === speaking) return prev;
+          const next = new Set(prev);
+          if (speaking) next.add(playerId);
+          else next.delete(playerId);
+          return next;
+        });
+      },
+    });
+    voiceRef.current = voice;
+    return () => {
+      voice.dispose();
+      voiceRef.current = null;
+    };
+  }, []);
+
+  // Keep PeerJS calls synced with current multiplayer room members
+  useEffect(() => {
+    if (!roomSnapshot || !myPlayerId) return;
+    voiceRef.current?.syncRoomPeers(roomSnapshot.players, myPlayerId);
+  }, [roomSnapshot, myPlayerId]);
+
+  // Refresh Global Leaderboard & auto-sync any offline-queued scores
+  const refreshGlobalLeaderboard = useCallback(async () => {
+    setLoadingGlobal(true);
+    try {
+      const syncRes = await syncPendingScoresToGlobal();
+      setPendingSyncCount(syncRes.remainingCount);
+      if (syncRes.syncedCount > 0) {
+        setLocalBoard(loadLeaderboard());
+      }
+      if (syncRes.globalEntries) {
+        setGlobalBoard(syncRes.globalEntries);
+      } else {
+        const res = await fetchGlobalLeaderboard();
+        setGlobalBoard(res.entries);
+      }
+    } finally {
+      setLoadingGlobal(false);
+    }
+  }, []);
+
+  // Auto-sync on initial mount & whenever internet returns
+  useEffect(() => {
+    if (isOnline) {
+      void refreshGlobalLeaderboard();
+    }
+  }, [isOnline, refreshGlobalLeaderboard]);
+
+  useEffect(() => {
+    if (activeModal === 'leaderboard') {
+      void refreshGlobalLeaderboard();
+    }
+  }, [activeModal, refreshGlobalLeaderboard]);
+
   // Mount the active Three.js engine inside the isolated ref container
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -286,7 +405,10 @@ export default function App() {
       let engine: TeamOfficeEngine | null = null;
       try {
         engine = new TeamOfficeEngine(mountEl, {
-          onHUDUpdate: (next) => setTeamHud(next),
+          onHUDUpdate: (next) => {
+            setTeamHud(next);
+            setLofiPlaying(next.lofiPlaying);
+          },
           onSpeechBubble: (bubble) => {
             setTeamBubbles((prev) => [...prev.slice(-3), bubble]);
             const t = window.setTimeout(() => {
@@ -415,6 +537,8 @@ export default function App() {
 
         if (key === 'm') {
           setMuted(eng.toggleMute());
+        } else if (key === 'l' && activeModalRef.current === 'none') {
+          setLofiPlaying(eng.toggleLofi());
         } else if (key === 'f' && phaseRef.current === 'playing' && activeModalRef.current === 'none') {
           if (isAlertState(myStateRef.current)) {
             eng.recoverOwnAccount();
@@ -525,6 +649,11 @@ export default function App() {
 
   const handleLeaveRoom = useCallback(() => {
     pressedKeysRef.current.clear();
+    voiceRef.current?.disconnect();
+    setMicEnabled(false);
+    setLocalSpeaking(false);
+    setRemoteSpeakingIds(new Set());
+    setVoiceError(null);
     mpClientRef.current?.leaveRoom();
     prevRoomPhaseRef.current = null;
     setRoomSnapshot(null);
@@ -631,6 +760,28 @@ export default function App() {
     }
   }, [mode]);
 
+  const handleToggleLofi = useCallback(() => {
+    const eng = teamEngineRef.current;
+    if (!eng) return;
+    setLofiPlaying(eng.toggleLofi());
+  }, []);
+
+  const handleToggleMic = useCallback(() => {
+    const voice = voiceRef.current;
+    if (!voice || !roomSnapshot || !myPlayerId) return;
+    setVoiceError(null);
+    const nextEnabled = !micEnabled;
+    void voice
+      .setMicEnabled(nextEnabled, roomSnapshot.code, myPlayerId, roomSnapshot.players)
+      .then((active) => {
+        setMicEnabled(active);
+      });
+  }, [micEnabled, myPlayerId, roomSnapshot]);
+
+  const handleCollectDelivery = useCallback(() => {
+    teamEngineRef.current?.interactDelivery();
+  }, []);
+
   const handleTogglePause = useCallback(() => {
     if (roomSnapshot) return;
     if (mode === 'team') teamEngineRef.current?.togglePause();
@@ -710,17 +861,31 @@ export default function App() {
   const handleSaveScore = useCallback(
     (name: string) => {
       const isTeam = mode === 'team';
-      const updated = saveLeaderboardScore({
+      const { entries } = saveLeaderboardScore({
         name,
         score: isTeam ? teamHud.score : laneHud.score,
         leads: isTeam ? teamHud.leads : laneHud.leads,
+        salaryTk: isTeam ? teamHud.salaryTk : 1000,
         bestStreak: isTeam ? teamHud.bestStreak : laneHud.bestStreak,
         shiftTime: isTeam ? teamHud.shiftTimeLabel : laneHud.shiftTimeLabel,
         shiftCompleted: isTeam ? teamHud.shiftCompleted : laneHud.shiftCompleted,
       });
-      setLeaderboard(updated);
+      setLocalBoard(entries);
+      setGlobalBoard(loadCachedGlobalLeaderboard());
+      setPendingSyncCount(loadPendingSyncScores().length);
       setSavedName(name.trim() || 'ঢাকা হিরো');
       setScoreSaved(true);
+
+      // Immediately sync to Global Leaderboard when online
+      void syncPendingScoresToGlobal().then((res) => {
+        setPendingSyncCount(res.remainingCount);
+        if (res.syncedCount > 0) {
+          setLocalBoard(loadLeaderboard());
+        }
+        if (res.globalEntries) {
+          setGlobalBoard(res.globalEntries);
+        }
+      });
     },
     [laneHud, mode, teamHud],
   );
@@ -760,7 +925,20 @@ export default function App() {
     [mode],
   );
 
-  const bestScore = getBestScore(leaderboard);
+  const speakingPlayerIds = useMemo(() => {
+    const next = new Set<string>(remoteSpeakingIds);
+    if (localSpeaking && myPlayerId) {
+      next.add(myPlayerId);
+    }
+    if (roomSnapshot) {
+      for (const p of roomSnapshot.players) {
+        if (p.isSpeaking) next.add(p.id);
+      }
+    }
+    return next;
+  }, [localSpeaking, myPlayerId, remoteSpeakingIds, roomSnapshot]);
+
+  const bestScore = getBestScore(localBoard);
   const inMultiplayerLobby =
     roomSnapshot !== null && roomSnapshot.phase === 'lobby' && myPlayerId !== null;
 
@@ -814,7 +992,14 @@ export default function App() {
           popups={teamPopups}
           roomSnapshot={roomSnapshot}
           myPlayerId={myPlayerId}
+          micEnabled={micEnabled}
+          voiceStatus={voiceStatus}
+          voiceError={voiceError}
+          speakingPlayerIds={speakingPlayerIds}
           onToggleMute={handleToggleMute}
+          onToggleLofi={handleToggleLofi}
+          onToggleMic={handleToggleMic}
+          onCollectDelivery={handleCollectDelivery}
           onTogglePause={handleTogglePause}
           onToggleDock={() => setDockCollapsed((prev) => !prev)}
           onCameraPreset={handleCameraPreset}
@@ -857,6 +1042,8 @@ export default function App() {
           selectedCoworkerId={selectedCoworkerId}
           bestScore={bestScore}
           muted={muted}
+          lofiPlaying={lofiPlaying}
+          isOnline={isOnline}
           onTabChange={handleTabChange}
           onSelectCoworker={handleSelectCoworker}
           onStartSolo={handleStartSolo}
@@ -867,6 +1054,7 @@ export default function App() {
           onOpenLeaderboard={() => setActiveModal('leaderboard')}
           onOpenGuide={() => setActiveModal('guide')}
           onToggleMute={handleToggleMute}
+          onToggleLofi={handleToggleLofi}
         />
       )}
 
@@ -920,6 +1108,7 @@ export default function App() {
           myPlayerId={myPlayerId}
           defaultName={savedName}
           scoreSaved={scoreSaved}
+          isOnline={isOnline}
           onSaveScore={handleSaveScore}
           onRestart={handleRestart}
           onOpenLeaderboard={() => setActiveModal('leaderboard')}
@@ -927,10 +1116,17 @@ export default function App() {
         />
       )}
 
-      {/* Leaderboard Modal */}
+      {/* Global & Local Leaderboard Modal */}
       {activeModal === 'leaderboard' && (
         <LeaderboardModal
-          entries={leaderboard}
+          globalEntries={globalBoard}
+          localEntries={localBoard}
+          isOnline={isOnline}
+          loadingGlobal={loadingGlobal}
+          pendingSyncCount={pendingSyncCount}
+          onRefreshGlobal={() => {
+            void refreshGlobalLeaderboard();
+          }}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -940,6 +1136,7 @@ export default function App() {
         <ItemGuideModal mode={mode} onClose={() => setActiveModal('none')} />
       )}
 
+      <OfflineIndicator pendingSyncCount={pendingSyncCount} />
       <Analytics />
     </main>
   );

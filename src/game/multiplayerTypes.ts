@@ -27,6 +27,8 @@ export interface NetPlayerInfo {
   alertsFixed: number;
   cheers: number;
   isHost: boolean;
+  peerId: string | null;
+  isSpeaking: boolean;
 }
 
 export interface NetCoworkerSnapshot {
@@ -64,6 +66,14 @@ export interface NetRoomSnapshot {
   cheersGiven: number;
   teamLeadX: number;
   teamLeadYaw: number;
+  bossPhase: 'none' | 'warning' | 'patrolling' | 'leaving';
+  bossX: number;
+  bossZ: number;
+  bossYaw: number;
+  bossTimeLeft: number;
+  deliveryActive: boolean;
+  deliveryTimeLeft: number;
+  deliveryCollected: boolean;
   players: NetPlayerInfo[];
   coworkers: NetCoworkerSnapshot[];
 }
@@ -84,6 +94,11 @@ export type NetFxKind =
   | 'task_fail'
   | 'luck_rush'
   | 'luck_shadowban'
+  | 'boss_warning'
+  | 'boss_scold'
+  | 'boss_leave'
+  | 'delivery_arrive'
+  | 'delivery_collect'
   | 'shift_victory'
   | 'gameover';
 
@@ -130,8 +145,11 @@ export type ClientMessage =
   | { type: 'action:nap_stop' }
   | { type: 'action:task_complete' }
   | { type: 'action:task_fail' }
+  | { type: 'action:collect_delivery' }
   | { type: 'action:move'; x: number; z: number; facingY: number; moving: boolean }
   | { type: 'action:emote'; emoteId: string }
+  | { type: 'voice:register'; peerId: string | null }
+  | { type: 'voice:speaking'; speaking: boolean }
   | { type: 'ping' };
 
 export type ServerMessage =
