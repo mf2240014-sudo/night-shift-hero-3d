@@ -1,3 +1,4 @@
+import { Analytics } from '@vercel/analytics/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
 import {
@@ -938,6 +939,8 @@ export default function App() {
       {activeModal === 'guide' && (
         <ItemGuideModal mode={mode} onClose={() => setActiveModal('none')} />
       )}
+
+      <Analytics />
     </main>
   );
 }
